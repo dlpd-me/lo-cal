@@ -1,0 +1,15 @@
+<Application
+    x:Class="Calendar.App.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- 日時・場所は 8pt（96dpi 換算で 10.67px）。要求どおりの小さめ表示。 -->
+            <x:Double x:Key="SmallFontSize">10.67</x:Double>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

@@ -1,0 +1,369 @@
+# ビルド・テストと、リリース版の作成（タグ駆動）。Spellbook の ci.yml と同じ形。
+#
+# build-and-test: main への push、main 宛ての PR、タグの push、手動実行で走る。ビルドとテストだけ。
+# publish: タグの push と手動実行のときだけ。発行 → 配布物 3 種の作成 → 検証を行い、
+#   タグの push なら GitHub Release を作って配布物を添付する（その場で公開する）。
+#   手動実行では Release を作らず、配布物を Actions の成果物（artifact）に置く。
+#   発行やインストーラーの定義を変えたときの試し用。
+#
+# 配布物（名前は Spellbook と同じ形。出力先は artifacts/）:
+#   Calendar-Setup-v{version}-win-x64.exe   インストーラー版（Inno Setup）
+#   Calendar-v{version}-win-x64.zip         フルパッケージ（展開してそのまま実行）
+#   Calendar-Update-v{version}-win-x64.zip  差分パッケージ（直前の版のフル zip との差分。既存の展開先へ上書き）
+#
+# 版は git のタグが正。MinVer がタグから発行物の版を決める（Directory.Build.props）。
+# タグの push では、発行した Calendar.exe の製品バージョンがタグ名（v + 版）と食い違えば止まる。
+# 手動実行ではタグの無いコミットも試せる（0.9.1-alpha.0.3 のような開発版の番号になる）。
+#
+# push で走らせるのは main とタグだけ。作業ブランチは main 宛ての PR を開いたときに走る。
+# 非公開リポジトリの windows-latest は分を 2 倍で数え、無料枠（月 2,000 分）は Spellbook と共有する。
+# 作業ブランチへの push で走る形にしない。
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base_tag:
+        description: 差分 zip の基準にする版のタグ（例 v0.8.0）。空なら、この版より前で最も新しいタグ
+        required: false
+        default: ''
+
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+  PUBLISH_DIR: artifacts/win-x64/Calendar
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    # 既定の打ち切りは 6 時間。テストが停止したとき、それだけ待つ意味はない。
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: ビルド
+        # アプリ（WinUI3）も含めてソリューション全体をビルドする。Calendar.App は x64 で
+        # （-p:Platform を省くと x86 になる）。
+        run: dotnet build Calendar.sln -c Release -p:Platform=x64
+
+      - name: テスト
+        run: dotnet test tests/Calendar.Core.Tests/Calendar.Core.Tests.csproj -c Release
+
+  publish:
+    # 発行・梱包はタグと手動実行のときだけ。PR と main への push は build-and-test だけで止め、
+    # 配布物を作るための分を使わない（Spellbook と同じ）。
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: build-and-test
+    runs-on: windows-latest
+
+    # 既定の打ち切りは 6 時間。発行とインストーラーの圧縮で十数分なので、それだけ待つ意味はない。
+    timeout-minutes: 45
+
+    permissions:
+      contents: write
+
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # MinVer が版を決めるのと、差分の基準にする直前のタグを探すのに、タグと履歴が要る。
+          # 浅い取得ではタグが無く、版が 0.0.0-alpha.0 になる。
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: 発行
+        # .NET ランタイムと Windows App Runtime を同梱する自己完結構成（利用者に前提ランタイムを求めない）。
+        # 毎回まっさらな発行先に出すので、前回の発行の残りは混ざらない。
+        run: >
+          dotnet publish src/Calendar.App/Calendar.App.csproj
+          -c Release -r win-x64
+          --self-contained true -p:WindowsAppSDKSelfContained=true
+          -o ${{ env.PUBLISH_DIR }}
+
+      - name: 同梱ファイルを追加
+        # 配布物に入れる文書は dist/ を正とする。ライセンスはリポジトリ直下の LICENSE を
+        # .txt を付けて入れる（Spellbook と同じ）。dotnet publish はこれらを出さない。
+        run: |
+          Copy-Item dist/README.txt $env:PUBLISH_DIR/
+          Copy-Item dist/THIRD-PARTY-NOTICES.txt $env:PUBLISH_DIR/
+          Copy-Item dist/WindowsAppSDK-LICENSE.txt $env:PUBLISH_DIR/
+          Copy-Item dist/WindowsAppSDK-NOTICE.txt $env:PUBLISH_DIR/
+          Copy-Item LICENSE $env:PUBLISH_DIR/LICENSE.txt
+
+      - name: 同梱する使用許諾条件の版を確かめる
+        # インストーラーの同意画面と ZIP に入れる Windows App SDK の条件は、
+        # 実際に同梱する版のものでなければならない。csproj の版が文書に無ければ止める
+        # （版を上げたのに条件の全文や案内のリンクを差し替え忘れた場合）。
+        run: |
+          [xml]$proj = Get-Content src/Calendar.App/Calendar.App.csproj
+          $sdk = @($proj.Project.ItemGroup.PackageReference | Where-Object { $_.Include -eq 'Microsoft.WindowsAppSDK' })[0].Version
+          if (-not $sdk) { throw 'Calendar.App.csproj から Microsoft.WindowsAppSDK の版を読めません' }
+          $stale = 'dist/WindowsAppSDK-LICENSE.txt', 'dist/README.txt', 'dist/THIRD-PARTY-NOTICES.txt' |
+            Where-Object { -not (Select-String -Path $_ -SimpleMatch "Microsoft.WindowsAppSDK/$sdk/License" -Quiet) }
+          if ($stale) { throw "Windows App SDK $sdk の使用許諾条件を指していない文書があります: $($stale -join ', ')" }
+          Write-Host "Windows App SDK $sdk の使用許諾条件を同梱します"
+
+      - name: 発行物を検証
+        # 版は発行した Calendar.exe の製品バージョン（MinVer がタグから決めた版）から取り、
+        # 以降の名前はすべてこれに合わせる。タグの push なら、タグ名と一致しなければ止める。
+        # 起動に要るファイルが揃っているか、exe のファイル情報が想定どおりかも確かめる。
+        # Calendar.pri と *.xbf が欠けると、発行版だけが起動直後に落ちる（Calendar.App.csproj の
+        # AddWinUiAssetsToPublish）。ここで落としておかないと、起動しない配布物が出てしまう。
+        run: |
+          $root = $env:PUBLISH_DIR
+          $required = @(
+            'Calendar.exe',
+            'Calendar.dll',
+            'Calendar.Core.dll',
+            'Calendar.pri',
+            'App.xbf',
+            'MainWindow.xbf',
+            'Microsoft.WinUI.dll',
+            'Assets/calendar.ico',
+            'Assets/calendar-mist.ico',
+            'Assets/calendar-tray-black.ico',
+            'Assets/calendar-tray-white.ico',
+            'README.txt',
+            'THIRD-PARTY-NOTICES.txt',
+            'WindowsAppSDK-LICENSE.txt',
+            'WindowsAppSDK-NOTICE.txt',
+            'LICENSE.txt'
+          )
+          $missing = $required | Where-Object { -not (Test-Path (Join-Path $root $_)) }
+          if ($missing) { throw "発行物に必要なファイルがありません: $($missing -join ', ')" }
+
+          $info = (Get-Item (Join-Path $root 'Calendar.exe')).VersionInfo
+          $version = $info.ProductVersion -replace '[\s\x00]+$', ''
+          if ($version -notmatch '^(\d+\.\d+\.\d+)(-[0-9A-Za-z.-]+)?$') { throw "Calendar.exe の製品バージョンを読めません: '$version'" }
+          $numeric = $Matches[1]
+          if ($version -like '0.0.0-*') { throw "版が $version になった。タグを取得できていない（fetch-depth）" }
+
+          if ('${{ github.event_name }}' -eq 'push' -and '${{ github.ref_type }}' -eq 'tag') {
+            $tag = '${{ github.ref_name }}'
+            if ($tag -ne "v$version") { throw "タグ $tag と発行した Calendar.exe の版 $version が一致しません" }
+          } else {
+            $tag = "v$version"
+          }
+          Write-Host "版: $version（タグ $tag）"
+          "VERSION=$version" >> $env:GITHUB_ENV
+          "NUMERIC_VERSION=$numeric" >> $env:GITHUB_ENV
+          "TAG=$tag" >> $env:GITHUB_ENV
+
+          $expected = [ordered]@{
+            FileVersion     = "$numeric.0"
+            ProductVersion  = $version
+            FileDescription = 'Calendar'
+            ProductName     = 'Lo-Cal (Calendar App) (x64)'
+            CompanyName     = 'dlpd.me'
+            LegalCopyright  = 'Copyright (c) 2026 dlpd.me'
+          }
+          $wrong = foreach ($key in $expected.Keys) {
+            if (("$($info.$key)" -replace '[\s\x00]+$', '') -ne $expected[$key]) { "$key = '$($info.$key)'（期待 '$($expected[$key])'）" }
+          }
+          if ($wrong) { throw "Calendar.exe のファイル情報が違います: $($wrong -join ' / ')" }
+
+          $files = @(Get-ChildItem $root -Recurse -File)
+          Write-Host ("発行物: {0} ファイル、{1:N1} MB" -f $files.Count, (($files | Measure-Object Length -Sum).Sum / 1MB))
+
+      - name: フルパッケージを作る
+        # zip の直下に発行物を並べる（フォルダで包まない）。既存の配布物と同じ形。
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = Join-Path (Resolve-Path artifacts) "Calendar-v$env:VERSION-win-x64.zip"
+          [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $env:PUBLISH_DIR), $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
+          Write-Host ("{0}: {1:N1} MB" -f (Split-Path $zip -Leaf), ((Get-Item $zip).Length / 1MB))
+
+      - name: Inno Setup を用意
+        # windows-latest への同梱は保証されないので、見つからなければ入れる。
+        run: |
+          function Find-Iscc {
+            foreach ($v in '7', '6') {
+              foreach ($base in ${env:ProgramFiles(x86)}, $env:ProgramFiles, (Join-Path $env:LOCALAPPDATA 'Programs')) {
+                $c = Join-Path $base "Inno Setup $v\ISCC.exe"
+                if (Test-Path $c) { return $c }
+              }
+            }
+            $onPath = Get-Command iscc -ErrorAction SilentlyContinue
+            if ($onPath) { return $onPath.Source }
+            return $null
+          }
+
+          $iscc = Find-Iscc
+          if (-not $iscc) {
+            choco install innosetup --no-progress -y
+            $iscc = Find-Iscc
+          }
+          if (-not $iscc) { throw 'ISCC.exe が見つかりません' }
+          Write-Host "ISCC: $iscc"
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: インストーラーを作る
+        # 版は発行した Calendar.exe の製品バージョンを渡す（.iss も一致を確かめる）。
+        # アーキテクチャも渡す（Spellbook と同じ形）。出力先は .iss の既定どおり artifacts/。
+        run: |
+          & $env:ISCC "/DAppVersion=$env:VERSION" "/DArch=x64" installer\Calendar.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC が失敗しました（終了コード $LASTEXITCODE）" }
+          $setup = "artifacts/Calendar-Setup-v$env:VERSION-win-x64.exe"
+          if (-not (Test-Path $setup)) { throw "インストーラーが生成されていません: $setup" }
+          $info = (Get-Item $setup).VersionInfo
+          # Inno Setup はバージョン情報の文字列を空白で埋めるので、末尾の空白を落として比べる。
+          if (($info.ProductName -replace '[\s\x00]+$', '') -ne 'Lo-Cal (Calendar App) (x64)') { throw "インストーラーの製品名が違います: '$($info.ProductName)'" }
+          Write-Host ("{0}: {1:N1} MB" -f (Split-Path $setup -Leaf), ((Get-Item $setup).Length / 1MB))
+
+      - name: 差分の基準を決める
+        # 基準は「直前の版で配布したフル zip」。この版より前で最も新しい v* タグの Release から取る。
+        # 発行し直したものを基準にすると、配布済みの中身と一致しないので使わない。
+        # 基準のフル zip が Release に無ければ、差分 zip は作らずに続ける（Release の本文に書く）。
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_TAG_INPUT: ${{ inputs.base_tag }}
+        run: |
+          # 開発版（0.9.1-alpha.0.3）は数字の部分で比べる。0.9.1 より前の最新のタグ（v0.9.0）が基準になる。
+          $current = [version]$env:NUMERIC_VERSION
+          $baseTag = $env:BASE_TAG_INPUT
+          if (-not $baseTag) {
+            $baseTag = git tag --list 'v*' |
+              Where-Object { $_ -match '^v(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -lt $current } |
+              Sort-Object { [version]$_.Substring(1) } -Descending |
+              Select-Object -First 1
+          }
+          if (-not $baseTag) {
+            Write-Host '::warning::直前の版のタグが無いので、差分 zip は作りません'
+            exit 0
+          }
+
+          $baseVersion = $baseTag.Substring(1)
+          # 0.8.0 までの Release はフル zip の名前が Calendar-{版}-win-x64.zip（v なし）。新しい名前が無ければそちらを探す。
+          New-Item -ItemType Directory -Force artifacts/base | Out-Null
+          # 見つからないときの gh の stderr で止まらないよう、探すあいだだけ ErrorActionPreference を緩める。
+          $asset = $null
+          $ErrorActionPreference = 'Continue'
+          foreach ($name in "Calendar-v$baseVersion-win-x64.zip", "Calendar-$baseVersion-win-x64.zip") {
+            gh release download $baseTag --repo '${{ github.repository }}' --pattern $name --dir artifacts/base 2>$null
+            if ($LASTEXITCODE -eq 0 -and (Test-Path "artifacts/base/$name")) { $asset = $name; break }
+          }
+          $ErrorActionPreference = 'Stop'
+          if (-not $asset) {
+            Write-Host "::warning::$baseTag の Release にフル zip が無いので、差分 zip は作りません"
+            "UPDATE_SKIPPED=$baseTag の Release にフル zip が無い" >> $env:GITHUB_ENV
+            exit 0
+          }
+
+          Write-Host "差分の基準: $baseTag（$asset）"
+          "BASE_VERSION=$baseVersion" >> $env:GITHUB_ENV
+          "BASE_ZIP=artifacts/base/$asset" >> $env:GITHUB_ENV
+
+      - name: 差分パッケージを作る
+        # 基準のフル zip と今回の発行物を、相対パスごとの SHA-256 で突き合わせ、
+        # 内容が変わったファイルと新しいファイルだけを固める（tools/packaging/New-UpdatePackage.ps1）。
+        # 消えたファイルが 1 件でもあれば作らない（zip では削除を表せず、古いファイルが残る。Spellbook と同じ規則）。
+        # .NET のランタイムのパッチが上がった回は版番号付きの DLL が入れ替わって削除が出るので、作らない回もある。
+        # 作らなかったときも完全版の公開は止めない。
+        if: env.BASE_ZIP != ''
+        run: |
+          $made = ./tools/packaging/New-UpdatePackage.ps1 `
+            -PreviousZip $env:BASE_ZIP `
+            -PublishDir $env:PUBLISH_DIR `
+            -OutputZip "artifacts/Calendar-Update-v$env:VERSION-win-x64.zip"
+          if (-not $made) {
+            $reason = "$env:BASE_VERSION から削除されたファイルがある"
+            Write-Host "::warning::差分 zip は作りません: $reason（ログを参照）"
+            "UPDATE_SKIPPED=$reason" >> $env:GITHUB_ENV
+          } else {
+            # 差分 zip の名前には基準の版が入らない。手動実行では Release 本文も無いので、
+            # Actions の成果物だけに基準を書いた控えを添える（Release には載せない）。
+            @(
+              "Calendar-Update-v$env:VERSION-win-x64.zip の基準"
+              "基準の版: v$env:BASE_VERSION"
+              "基準のフル zip: $(Split-Path -Leaf $env:BASE_ZIP)"
+              "適用先: 基準のフル zip を展開したフォルダだけ（インストーラー版の環境と、ほかの版には使えない）"
+            ) | Set-Content -Encoding utf8 artifacts/UPDATE-BASE.txt
+          }
+
+      - name: 成果物を保存
+        uses: actions/upload-artifact@v6
+        with:
+          name: Calendar-${{ env.VERSION }}
+          # UPDATE-BASE.txt は差分 zip を作った回だけある（Release には載せない）
+          path: |
+            artifacts/Calendar-*
+            artifacts/UPDATE-BASE.txt
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Release を作る
+        # タグの push のときだけ。手動実行ではタグを選んでも作らない（試走のつもりで公開しないように）。
+        # 本文の「変更点」は注釈付きタグのメッセージから取る
+        # （git tag -a v0.9.0 -m "..."）。メッセージが無ければ、GitHub が前の版からの
+        # PR とコミットで作る一覧（--generate-notes）を本文の後ろに付ける。
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $existing = gh release view $env:TAG --repo '${{ github.repository }}' --json isDraft 2>$null
+          if ($LASTEXITCODE -eq 0) { throw "$env:TAG の Release は既にあります。消してからタグを打ち直してください" }
+
+          # checkout は注釈付きタグを軽量タグとして取ってくることがあるので、タグを取り直してから読む。
+          git fetch --force origin "refs/tags/$($env:TAG):refs/tags/$($env:TAG)"
+          $message = git tag --list $env:TAG --format='%(contents:body)'
+          $subject = git tag --list $env:TAG --format='%(contents:subject)'
+          $type = git cat-file -t $env:TAG
+          $changes = if ($type -eq 'tag') { (@($subject) + @($message) | Where-Object { $_ }) -join "`n" } else { '' }
+          $generate = -not $changes.Trim()
+
+          $update = if (Test-Path "artifacts/Calendar-Update-v$env:VERSION-win-x64.zip") {
+            "| ``Calendar-Update-v$env:VERSION-win-x64.zip`` | $env:BASE_VERSION のフルパッケージ（zip）を展開したフォルダへ上書きする差分。インストーラー版の環境と $env:BASE_VERSION 以外の版には使えません |"
+          } else { $null }
+
+          $body = @()
+          if (-not $generate) { $body += '## 変更点', $changes, '' }
+          $body += @(
+            '## ダウンロード',
+            '| ファイル | 用途 |',
+            '|---|---|',
+            "| ``Calendar-Setup-v$env:VERSION-win-x64.exe`` | インストーラー版 |",
+            "| ``Calendar-v$env:VERSION-win-x64.zip`` | フルパッケージ（展開してそのまま実行） |",
+            $update,
+            '',
+            '.NET ランタイムと Windows App Runtime を同梱しているため、前提ランタイムのインストールは不要です（Windows 11 x64）。'
+          ) | Where-Object { $_ -ne $null }
+          if ($env:UPDATE_SKIPPED) {
+            $body += ''
+            $body += 'この版には差分パッケージがありません。フルパッケージかインストーラー版をお使いください。'
+            Write-Host "差分 zip なしで公開します: $env:UPDATE_SKIPPED"
+          }
+          $body -join "`n" | Set-Content -Encoding utf8 artifacts/release-notes.md
+
+          $notesArgs = @('--notes-file', 'artifacts/release-notes.md')
+          if ($generate) { $notesArgs += '--generate-notes' }
+          gh release create $env:TAG (Get-ChildItem artifacts/Calendar-* | ForEach-Object FullName) `
+            --repo '${{ github.repository }}' `
+            --verify-tag `
+            --title "Calendar $env:VERSION" `
+            @notesArgs
+          if ($LASTEXITCODE -ne 0) { throw 'Release の作成に失敗しました' }

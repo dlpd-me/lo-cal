@@ -1,0 +1,80 @@
+<Project>
+
+  <!--
+    版は git のタグ（v0.9.0 の形）から MinVer が決める。ここに <Version> を書かない。
+    タグの付いたコミットはその版、タグより後のコミットは次の PATCH の開発版
+    （0.9.1-alpha.0.3 の形。末尾はタグからのコミット数）になる。
+    FileVersion（MAJOR.MINOR.PATCH.0）・InformationalVersion（完全な版）・
+    AssemblyVersion（MAJOR.0.0.0）も MinVer が埋める。
+    git の外（タグの無い取得を含む）でビルドすると 0.0.0-alpha.0 になる（警告だけで成功する）。
+  -->
+  <PropertyGroup>
+    <MinVerTagPrefix>v</MinVerTagPrefix>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- ビルド時にだけ使い、依存として外へ出さない。 -->
+    <PackageReference Include="MinVer" Version="8.0.0" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!--
+    exe / dll のプロパティ「詳細」タブに出るファイル情報。
+    製品名は愛称 Lo-Cal と動作環境が分かる形にする。アプリ本体の製品名には
+    ビルド対象のアーキテクチャ (x64 など) を Calendar.App.csproj で付け足す。
+  -->
+  <PropertyGroup>
+    <Product>Lo-Cal (Calendar App)</Product>
+    <Company>dlpd.me</Company>
+    <Copyright>Copyright (c) 2026 dlpd.me</Copyright>
+    <!-- 製品バージョンにコミットID (+xxxx) を付けず、0.9.0 のように表示する。 -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
+  <!--
+    WinUI3 (Windows App SDK) の resources.pri 生成タスク
+    (Microsoft.Build.Packaging.Pri.Tasks.dll) は .NET SDK には含まれず、
+    Visual Studio の「Windows アプリケーション開発」ワークロードに同梱される。
+    dotnet CLI から素直に解決できないため、代表的な導入先を順に探索する。
+    見つからない場合は Visual Studio の MSBuild でビルドすること。
+  -->
+
+  <PropertyGroup>
+    <_PriTaskFile>Microsoft.Build.Packaging.Pri.Tasks.dll</_PriTaskFile>
+  </PropertyGroup>
+
+  <!-- 開発者コマンドプロンプト等で VSINSTALLDIR が設定されている場合 -->
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' AND '$(VSINSTALLDIR)' != '' AND Exists('$(VSINSTALLDIR)MSBuild\Microsoft\VisualStudio\v18.0\AppxPackage\$(_PriTaskFile)')">
+    <AppxMSBuildToolsPath>$(VSINSTALLDIR)MSBuild\Microsoft\VisualStudio\v18.0\AppxPackage\</AppxMSBuildToolsPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' AND '$(VSINSTALLDIR)' != '' AND Exists('$(VSINSTALLDIR)MSBuild\Microsoft\VisualStudio\v17.0\AppxPackage\$(_PriTaskFile)')">
+    <AppxMSBuildToolsPath>$(VSINSTALLDIR)MSBuild\Microsoft\VisualStudio\v17.0\AppxPackage\</AppxMSBuildToolsPath>
+  </PropertyGroup>
+
+  <!-- Visual Studio 18 -->
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' AND Exists('$(ProgramW6432)\Microsoft Visual Studio\18\Enterprise\MSBuild\Microsoft\VisualStudio\v18.0\AppxPackage\$(_PriTaskFile)')">
+    <AppxMSBuildToolsPath>$(ProgramW6432)\Microsoft Visual Studio\18\Enterprise\MSBuild\Microsoft\VisualStudio\v18.0\AppxPackage\</AppxMSBuildToolsPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' AND Exists('$(ProgramW6432)\Microsoft Visual Studio\18\Professional\MSBuild\Microsoft\VisualStudio\v18.0\AppxPackage\$(_PriTaskFile)')">
+    <AppxMSBuildToolsPath>$(ProgramW6432)\Microsoft Visual Studio\18\Professional\MSBuild\Microsoft\VisualStudio\v18.0\AppxPackage\</AppxMSBuildToolsPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' AND Exists('$(ProgramW6432)\Microsoft Visual Studio\18\Community\MSBuild\Microsoft\VisualStudio\v18.0\AppxPackage\$(_PriTaskFile)')">
+    <AppxMSBuildToolsPath>$(ProgramW6432)\Microsoft Visual Studio\18\Community\MSBuild\Microsoft\VisualStudio\v18.0\AppxPackage\</AppxMSBuildToolsPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' AND Exists('$(ProgramW6432)\Microsoft Visual Studio\18\BuildTools\MSBuild\Microsoft\VisualStudio\v18.0\AppxPackage\$(_PriTaskFile)')">
+    <AppxMSBuildToolsPath>$(ProgramW6432)\Microsoft Visual Studio\18\BuildTools\MSBuild\Microsoft\VisualStudio\v18.0\AppxPackage\</AppxMSBuildToolsPath>
+  </PropertyGroup>
+
+  <!-- Visual Studio 2022 -->
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' AND Exists('$(ProgramW6432)\Microsoft Visual Studio\2022\Enterprise\MSBuild\Microsoft\VisualStudio\v17.0\AppxPackage\$(_PriTaskFile)')">
+    <AppxMSBuildToolsPath>$(ProgramW6432)\Microsoft Visual Studio\2022\Enterprise\MSBuild\Microsoft\VisualStudio\v17.0\AppxPackage\</AppxMSBuildToolsPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' AND Exists('$(ProgramW6432)\Microsoft Visual Studio\2022\Professional\MSBuild\Microsoft\VisualStudio\v17.0\AppxPackage\$(_PriTaskFile)')">
+    <AppxMSBuildToolsPath>$(ProgramW6432)\Microsoft Visual Studio\2022\Professional\MSBuild\Microsoft\VisualStudio\v17.0\AppxPackage\</AppxMSBuildToolsPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' AND Exists('$(ProgramW6432)\Microsoft Visual Studio\2022\Community\MSBuild\Microsoft\VisualStudio\v17.0\AppxPackage\$(_PriTaskFile)')">
+    <AppxMSBuildToolsPath>$(ProgramW6432)\Microsoft Visual Studio\2022\Community\MSBuild\Microsoft\VisualStudio\v17.0\AppxPackage\</AppxMSBuildToolsPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AppxMSBuildToolsPath)' == '' AND Exists('$(ProgramW6432)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Microsoft\VisualStudio\v17.0\AppxPackage\$(_PriTaskFile)')">
+    <AppxMSBuildToolsPath>$(ProgramW6432)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Microsoft\VisualStudio\v17.0\AppxPackage\</AppxMSBuildToolsPath>
+  </PropertyGroup>
+
+</Project>

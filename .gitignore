@@ -1,0 +1,34 @@
+## macOS
+.DS_Store
+
+## Visual Studio / .NET / WinUI3
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+## MSIX / Packaging
+AppPackages/
+BundleArtifacts/
+*.appx
+*.appxbundle
+*.appxupload
+*.msix
+*.msixbundle
+
+## Build output directories (kept in repo as empty scaffolding)
+## dist/ は配布物に同梱する文書の置き場（Spellbook と同じ）。追跡する。
+/artifacts/*
+!/artifacts/.gitkeep
+/installer/*
+!/installer/.gitkeep
+
+## Editor
+.idea/
+*.swp
+
+## インストーラー定義はソースとして管理する
+!/installer/*.iss

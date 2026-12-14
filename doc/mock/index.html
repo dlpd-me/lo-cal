@@ -1,0 +1,671 @@
+<!doctype html>
+<html lang="ja" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calendar UI モック</title>
+<style>
+  :root{
+    --bg:#f3f3f3; --layer:#ffffff; --layer-alt:#fbfbfb; --stroke:#e5e5e5; --stroke-strong:#d6d6d6;
+    --text:#1b1b1b; --text-2:#5d5d5d; --text-3:#8a8a8a; --accent:#0067c0; --accent-bg:#e8f1fb;
+    --sat:#3a6ea5; --sun:#c42b1c; --today:#0067c0; --shadow:0 2px 8px rgba(0,0,0,.10);
+  }
+  html[data-theme="dark"]{
+    --bg:#202020; --layer:#2b2b2b; --layer-alt:#323232; --stroke:#3d3d3d; --stroke-strong:#4a4a4a;
+    --text:#f2f2f2; --text-2:#c9c9c9; --text-3:#9a9a9a; --accent:#60cdff; --accent-bg:#0e3550;
+    --sat:#8fbcea; --sun:#ff99a4; --today:#60cdff; --shadow:0 2px 8px rgba(0,0,0,.4);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:"Segoe UI Variable Text","Segoe UI","Yu Gothic UI",system-ui,sans-serif;font-size:14px}
+  .app{max-width:1180px;margin:16px auto;background:var(--layer);border:1px solid var(--stroke);
+    border-radius:8px;overflow:hidden;box-shadow:var(--shadow)}
+  /* ---- title / command bar ---- */
+  .titlebar{height:32px;display:flex;align-items:center;gap:8px;padding:0 12px;
+    background:var(--layer-alt);border-bottom:1px solid var(--stroke);font-size:12px;color:var(--text-2)}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--stroke-strong)}
+  .cmdbar{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--stroke);flex-wrap:wrap}
+  /* 独自タイトルバー: ボタン以外の余白がドラッグ領域になる（実装では非クライアント領域） */
+  .cmdbar.drag{cursor:default}
+  .caption-group{display:flex;margin-left:4px}
+  .caption{width:40px;height:30px;display:flex;align-items:center;justify-content:center;
+    font-size:12px;color:var(--text);cursor:default}
+  .caption:hover{background:color-mix(in srgb,var(--text) 15%,transparent)}
+  .caption.close:hover{background:#c42b1c;color:#fff}
+  .title{font-size:20px;font-weight:600;min-width:150px}
+  button{font:inherit;color:var(--text);background:transparent;border:1px solid var(--stroke-strong);
+    border-radius:4px;padding:5px 11px;cursor:pointer}
+  button:hover{background:var(--layer-alt)}
+  /* 連結ボタン（セグメント）: 角丸は両端だけ、隣り合う枠は 1 本に重ねる */
+  .seg{display:flex;border:1px solid var(--stroke-strong);border-radius:4px;overflow:hidden}
+  .seg button{border:0;border-radius:0;border-right:1px solid var(--stroke)}
+  .seg button:last-child{border-right:0}
+  .seg button.on{background:var(--accent-bg);color:var(--accent);font-weight:600}
+  .spacer{flex:1}
+  /* ---- layout ---- */
+  .body{display:grid;grid-template-columns:1fr 300px;min-height:560px}
+  .main{padding:12px;border-right:1px solid var(--stroke)}
+  .side{background:var(--layer-alt);display:flex;flex-direction:column}
+  /* ---- month grid ---- */
+  .dow{display:grid;grid-template-columns:repeat(7,1fr);margin-bottom:4px}
+  .dow div{text-align:center;font-size:12px;color:var(--text-2);padding:4px 0}
+  .dow .s6{color:var(--sat)} .dow .s0{color:var(--sun)}
+  .grid{display:grid;grid-template-columns:repeat(7,1fr);grid-template-rows:repeat(var(--weeks,5),1fr);
+    border-top:1px solid var(--stroke);border-left:1px solid var(--stroke);height:492px}
+  .cell{border-right:1px solid var(--stroke);border-bottom:1px solid var(--stroke);
+    padding:3px 4px;overflow:hidden;cursor:pointer}
+  .cell:hover{background:var(--layer-alt)}
+  .cell.sel{background:var(--accent-bg);outline:1px solid var(--accent);outline-offset:-1px}
+  .cell .d{font-size:12px;font-weight:600;line-height:18px}
+  .cell.other .d{color:var(--text-3)}
+  .cell.sat .d{color:var(--sat)} .cell.sun .d,.cell.hol .d{color:var(--sun)}
+  .cell.hol{background:color-mix(in srgb,var(--sun) 8%,transparent)}
+  .cell .today{display:inline-block;min-width:18px;height:18px;border-radius:9px;
+    background:var(--today);color:#fff;text-align:center}
+  .ev{font-size:11px;line-height:15px;border-radius:3px;padding:0 3px;margin-top:2px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff;
+    border:1.5px solid transparent;cursor:pointer;font-family:"Yu Gothic UI",system-ui,sans-serif}
+  /* 予定の選択枠。太さは常に確保し、色だけ切り替えて大きさを変えない。 */
+  .ev.sel{border-color:var(--text)}
+  .more{font-size:10px;color:var(--text-3);padding-left:4px}
+  .c-work{background:#0067c0} .c-priv{background:#0f7b0f} .c-hol{background:#c42b1c}
+  /* ---- schedule list (3段: 8pt / title / 8pt) ---- */
+  .side h3{margin:0;padding:12px 12px 6px;font-size:14px}
+  .side .sub{padding:0 12px 8px;font-size:11px;color:var(--text-2)}
+  .list{flex:1;overflow:auto;padding:0 8px 8px}
+  .item{border:1px solid transparent;border-left:3px solid var(--accent);border-radius:4px;
+    padding:6px 8px;margin-bottom:4px;background:var(--layer);cursor:default}
+  .item:hover{background:var(--accent-bg)}
+  .item.sel{background:var(--accent-bg);border-color:var(--accent)}
+  .item .when{font-size:8pt;color:var(--text-2)}       /* 1段目: 日時 8pt */
+  .item .sum{font-size:14px;margin:1px 0}              /* 2段目: タイトル */
+  .item .loc{font-size:8pt;color:var(--text-2)}        /* 3段目: 場所 8pt */
+  .b-work{border-left-color:#0067c0} .b-priv{border-left-color:#0f7b0f} .b-hol{border-left-color:#c42b1c}
+  .menu{position:absolute;background:var(--layer);border:1px solid var(--stroke-strong);border-radius:6px;
+    box-shadow:var(--shadow);padding:4px;font-size:13px;min-width:150px;display:none;z-index:20}
+  .menu div{padding:6px 10px;border-radius:4px;cursor:pointer}
+  .menu div:hover{background:var(--accent-bg)}
+  .menu .sep{height:1px;background:var(--stroke);margin:4px 2px;padding:0}
+  /* ---- ミニカレンダー（通知領域） ---- */
+  .mini{position:fixed;right:16px;bottom:16px;width:500px;max-height:calc(100vh - 32px);display:none;flex-direction:column;
+    background:var(--bg);border:1px solid var(--stroke-strong);border-radius:8px;box-shadow:var(--shadow);padding:10px;z-index:25}
+  .mini-head{display:flex;align-items:center;gap:4px;margin-bottom:6px}
+  .mini-head b{font-size:16px;margin:0 6px}
+  .mini-head .spacer{flex:1}
+  .mini-grid{height:524px;flex:none;display:grid;grid-template-columns:repeat(7,1fr);grid-template-rows:auto;grid-auto-rows:1fr}
+  .mini-grid .w{font-size:11px;text-align:center;padding-bottom:4px}
+  .mini-grid .c{border:0.5px solid var(--stroke);padding:2px;overflow:hidden;font-size:11px}
+  .mini-grid .c.other .n{opacity:.4}
+  .mini-grid .c.hol{background:color-mix(in srgb,var(--sun) 8%,transparent)}
+  .mini-grid .n{font-weight:600}
+  .mini-grid .sat .n,.mini-grid .w.sat{color:var(--sat)}
+  .mini-grid .sun .n,.mini-grid .hol .n,.mini-grid .w.sun{color:var(--sun)}
+  .mini-grid .l{font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:2px;padding:0 2px;margin-top:1px}
+  .mini-grid .l.h{color:var(--sun)}
+  .mini-today{margin-top:6px;overflow:hidden;font-size:12px}
+  .mini-today b{display:block;height:24px;line-height:24px}
+  .mini-today .r{display:grid;grid-template-columns:4px 96px 1fr;gap:8px;height:22px;align-items:center}
+  .mini-today .r i{display:block;height:16px;border-radius:2px;background:var(--accent)}
+  .mini-today .more{color:var(--text-3);height:22px;line-height:22px}
+  /* ---- 予定の追加・修正ダイアログ ---- */
+  .dlg-back{position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;align-items:center;justify-content:center;z-index:30}
+  .dlg{background:var(--layer);border:1px solid var(--stroke-strong);border-radius:8px;box-shadow:var(--shadow);
+    padding:20px;width:460px;display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center}
+  .dlg h3{grid-column:1/-1;margin:0 0 4px}
+  .dlg input,.dlg select,.dlg textarea{font:inherit;color:inherit;background:var(--layer-alt);
+    border:1px solid var(--stroke-strong);border-radius:4px;padding:4px 6px}
+  .dlg .wide{grid-column:2/-1}
+  .dlg .hint{grid-column:1/-1;font-size:12px;color:var(--text-3)}
+  .dlg .actions{grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
+  /* ---- status ---- */
+  .status{border-top:1px solid var(--stroke);padding:6px 12px;font-size:11px;color:var(--text-2);
+    display:flex;gap:12px;align-items:center}
+  .ok{color:#0f7b0f} .warn{color:#9d5d00}
+  /* ---- settings ---- */
+  .settings{display:none;padding:16px;gap:16px;grid-template-columns:190px 1fr}
+  .navlist div{padding:8px 10px;border-radius:4px;cursor:pointer;font-size:13px}
+  .navlist div.on{background:var(--accent-bg);color:var(--accent);font-weight:600}
+  .page{display:none} .page.on{display:block}
+  .page h2{margin:0 0 12px;font-size:20px;font-weight:600}
+  .iconpick label{display:inline-flex;align-items:center;gap:8px;margin-right:16px}
+  .iconpick img{width:32px;height:32px}
+  .card{background:var(--layer-alt);border:1px solid var(--stroke);border-radius:6px;padding:12px;margin-bottom:12px}
+  .card h4{margin:0 0 8px;font-size:13px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--stroke)}
+  th{font-size:11px;color:var(--text-2);font-weight:600}
+  .swatch{width:12px;height:12px;border-radius:3px;display:inline-block;vertical-align:-1px;margin-right:6px}
+  .path{font-family:Consolas,monospace;font-size:12px;color:var(--text-2)}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .hint{font-size:11px;color:var(--text-3);margin-top:6px}
+  .legend{display:flex;gap:14px;font-size:11px;color:var(--text-2);margin-top:8px}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- OS 標準タイトルバー。独自タイトルバーのときは出さない。 -->
+  <div class="titlebar" id="ostitlebar" style="display:none">
+    <span class="dot"></span><span>Calendar — ローカル ICS ビューア</span>
+    <span class="spacer"></span><span class="caption">&#x2500;</span>
+    <span class="caption">&#x25A1;</span><span class="caption">&#x2715;</span>
+  </div>
+
+  <div class="cmdbar">
+    <button onclick="shift(-1)">&lt;</button>
+    <button onclick="today()">今日</button>
+    <button onclick="shift(1)">&gt;</button>
+    <span class="title" id="ttl">2026年9月</span>
+    <div class="seg" id="views">
+      <button class="on">月</button><button>週</button><button>日</button><button>一覧</button>
+    </div>
+    <span class="spacer"></span>
+    <select id="presetPick" onchange="setPreset(this.value)" title="カラーテーマ">
+      <option value="windows">Windows 標準</option>
+      <option value="github-light">GitHub ライト</option>
+      <option value="github-dark">GitHub ダーク</option>
+      <option value="vscode-light">VS Code ライト</option>
+      <option value="vscode-dark">VS Code ダーク</option>
+      <option value="tokyonight-light">Tokyo Night ライト</option>
+      <option value="tokyonight-dark">Tokyo Night ダーク</option>
+      <option value="dracula">Dracula</option>
+    </select>
+    <div class="seg" id="theme">
+      <button onclick="setTheme('light',this)" class="on">ライト</button>
+      <button onclick="setTheme('dark',this)">ダーク</button>
+      <button onclick="setTheme('system',this)">システム</button>
+    </div>
+    <button onclick="openEditor(true)" title="予定を追加">＋</button>
+    <button onclick="toggleSidePane()" id="panebtn" title="スケジュール一覧の表示 / 非表示">&#x25E8;</button>
+    <button onclick="toggleSettings()" id="setbtn">設定</button>
+    <!-- 独自タイトルバーのときだけ出す。実装では OS が描くボタンをテーマ色で表示する。 -->
+    <div class="caption-group" id="captions">
+      <span class="caption" title="最小化">&#x2500;</span>
+      <span class="caption" title="最大化">&#x25A1;</span>
+      <span class="caption close" title="閉じる">&#x2715;</span>
+    </div>
+  </div>
+
+  <!-- ============ カレンダー画面 ============ -->
+  <div class="body" id="calendar">
+    <div class="main">
+      <div class="dow"><div class="s0">日</div><div>月</div><div>火</div><div>水</div><div>木</div><div>金</div><div class="s6">土</div></div>
+      <div class="grid" id="grid"></div>
+      <div class="legend">
+        <span><span class="swatch c-work"></span>仕事用</span>
+        <span><span class="swatch c-priv"></span>個人用</span>
+        <span><span class="swatch c-hol"></span>祝日</span>
+        <span>土曜=青 / 日曜・祝日=赤</span>
+        <span>← → ↑ ↓ で選択日を移動 / 予定を右クリックで修正・削除 / 空き領域の右クリック・ダブルクリックで追加</span>
+      </div>
+    </div>
+
+    <div class="side">
+      <h3 id="sideTtl">2026年9月10日 (木)</h3>
+      <div class="sub">3 件の予定 &middot; 右クリックでメニュー</div>
+      <div class="list" id="list"></div>
+    </div>
+  </div>
+
+  <!-- ============ 設定画面 ============ -->
+  <div class="settings" id="settings">
+    <!-- 左ナビのタブ。実際の画面（NavigationView）と同じく、選んだタブのページだけを出す。 -->
+    <div class="navlist" id="navlist">
+      <div class="on" data-page="pg-cal" onclick="showPage(this)">カレンダー</div>
+      <div data-page="pg-color" onclick="showPage(this)">色分け</div>
+      <div data-page="pg-look" onclick="showPage(this)">外観</div>
+      <div data-page="pg-start" onclick="showPage(this)">起動と常駐</div>
+    </div>
+    <div>
+    <div class="page on" id="pg-cal">
+      <h2>カレンダー</h2>
+      <div class="card">
+        <table>
+          <tr><th>表示</th><th>名前</th><th>更新方式</th><th>購読ファイル</th></tr>
+          <tr><td><input type="checkbox" checked></td><td><span class="swatch c-work"></span>仕事用</td>
+              <td>増分更新</td><td class="path">C:\Calendar\work.ics</td></tr>
+          <tr><td><input type="checkbox" checked></td><td><span class="swatch c-priv"></span>個人用</td>
+              <td>同期</td><td class="path">C:\Calendar\private.ics</td></tr>
+          <tr><td><input type="checkbox" checked></td><td><span class="swatch c-hol"></span>祝日</td>
+              <td>購読なし</td><td class="path">—</td></tr>
+        </table>
+        <div class="row" style="margin-top:10px">
+          <button>カレンダーを作成</button><button>祝日カレンダーを作成</button><button>選択したカレンダーを削除</button>
+        </div>
+        <div class="hint">予定の正本（マスタ）はアプリが管理します。購読ファイルは「取り込み元」で、更新を検知してマスタへ反映します。</div>
+      </div>
+
+      <div class="card">
+        <h4>カレンダーの設定 — 仕事用</h4>
+        <div class="row" style="margin-bottom:8px">
+          <span style="width:90px">名前</span><input type="text" value="仕事用" style="flex:1">
+        </div>
+        <div class="row" style="margin-bottom:8px">
+          <span style="width:90px">色</span><select><option>■ ブルー</option><option>■ グリーン</option><option>■ パステルブルー</option><option>■ パステルグリーン</option></select><button>任意の色…</button>
+        </div>
+        <div class="row" style="margin-bottom:8px">
+          <span style="width:90px">購読ファイル</span>
+          <input type="text" value="C:\Calendar\work.ics" style="flex:1" readonly>
+          <button>参照…</button><button>解除</button>
+        </div>
+        <div class="row">
+          <span style="width:90px">更新方式</span>
+          <label><input type="radio" name="mode" checked> 増分更新</label>
+          <label><input type="radio" name="mode"> 同期</label>
+          <label><input type="radio" name="mode"> 期間内同期</label>
+        </div>
+        <div class="hint">増分更新は UID キーで追加・更新のみを行い、削除は反映しません（差分ファイル運用向け）。同期は購読ファイルの内容で全置換します。期間内同期は購読ファイルにある予定の始期〜終期の期間内だけを同期し、期間外の予定は残します。</div>
+        <div class="row" style="margin-top:10px">
+          <button>変更を適用</button><button>今すぐ取り込む</button>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button>ICS からインポート…</button><button>CSV から祝日をインポート…</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h4>予定（確認） — 仕事用</h4>
+        <table>
+          <tr><th style="width:150px">日時</th><th>件名</th><th style="width:160px">場所</th><th style="width:120px">カテゴリ</th></tr>
+          <tr><td>2026/09/10 10:00</td><td>定例会議</td><td>第1会議室</td><td>仕事, 定例</td></tr>
+          <tr><td>2026/09/10 14:00</td><td>設計レビュー</td><td>オンライン</td><td>仕事</td></tr>
+        </table>
+        <div class="hint">確認専用です。予定の削除はカレンダー画面の右クリックメニューから、入れ替えはカレンダーを作り直して再インポートします。</div>
+      </div>
+    </div>
+
+    <div class="page" id="pg-color">
+      <h2>色分け</h2>
+      <div class="card">
+        <table>
+          <tr><th>キーワード</th><th style="width:130px">一致</th><th style="width:150px">色</th><th></th><th></th></tr>
+          <tr><td><input type="text" value="【重要】" style="width:100%"></td>
+              <td><select><option>で始まる</option><option>含む</option><option>で終わる</option></select></td>
+              <td><select><option>■ レッド</option><option>■ 任意の色 #7A2E8C</option></select></td>
+              <td><button>任意の色…</button></td><td><button>削除</button></td></tr>
+        </table>
+        <div class="row" style="margin-top:8px"><button>キーワードを追加</button></div>
+        <table style="margin-top:12px">
+          <tr><th>カテゴリ</th><th style="width:150px">色</th><th></th><th></th></tr>
+          <tr><td><input type="text" value="私用" style="width:100%"></td>
+              <td><select><option>■ グリーン</option></select></td>
+              <td><button>任意の色…</button></td><td><button>削除</button></td></tr>
+        </table>
+        <div class="row" style="margin-top:8px"><button>カテゴリを追加</button><button>色分けを適用</button></div>
+        <div class="hint">優先順位はキーワード → カテゴリ → カレンダーの色です。上から順に評価し、最初に一致した規則を使います。
+          色はパレットからの選択に加えて、カラーピッカーで任意に指定できます。</div>
+      </div>
+    </div>
+
+    <div class="page" id="pg-look">
+      <h2>外観</h2>
+      <div class="card">
+        <div class="row" style="margin-bottom:10px">
+          <span style="width:90px">カラーテーマ</span>
+          <select onchange="setPreset(this.value);document.getElementById('presetPick').value=this.value">
+            <option value="windows">Windows 標準</option>
+            <option value="github-light">GitHub ライト</option>
+            <option value="github-dark">GitHub ダーク</option>
+            <option value="vscode-light">VS Code ライト</option>
+            <option value="vscode-dark">VS Code ダーク</option>
+            <option value="tokyonight-light">Tokyo Night ライト</option>
+            <option value="tokyonight-dark">Tokyo Night ダーク</option>
+            <option value="dracula">Dracula</option>
+          </select>
+          <span class="swatch" style="background:#0969da"></span>
+          <span class="swatch" style="background:#1a7f37"></span>
+          <span class="swatch" style="background:#cf222e"></span>
+          <span class="swatch" style="background:#8250df"></span>
+          <span class="swatch" style="background:#bc4c00"></span>
+        </div>
+        <div class="hint" style="margin-bottom:10px">明暗が決まっているテーマ（GitHub ダークなど）では、下のテーマ設定は使いません。
+          すでに設定済みのカレンダーの色は変更しません。ボタンなど一部の表示は次回起動時に切り替わります。</div>
+        <div class="row">テーマ：<label><input type="radio" name="th"> ライト</label>
+          <label><input type="radio" name="th"> ダーク</label>
+          <label><input type="radio" name="th" checked> システム設定（既定）</label></div>
+
+        <div class="row" style="margin-top:10px">
+          <label><input type="checkbox" id="titleBarCheck" checked onclick="toggleTitleBar()">
+            独自のタイトルバーを使う（カラーテーマに合わせる）</label>
+        </div>
+        <div class="hint">オンにすると上部のボタンバーがタイトルバーを兼ね、アイコンとタイトルは出ません。
+          空いている場所のドラッグでウィンドウを移動できます。</div>
+        <div class="row" style="margin-top:10px">
+          <label><input type="checkbox" id="statusCheck" checked onclick="toggleStatusBar()">
+            下部のステータスバーを表示する</label>
+        </div>
+        <div class="hint">スケジュール一覧（右のパネル）の表示・非表示は、画面上部のボタンで切り替えます。</div>
+        <div class="row iconpick" style="margin-top:10px">
+          <span style="width:90px">アイコン</span>
+          <label><input type="radio" name="appicon" checked><img src="../../asset/calendar-icon-v4-mist.ico" alt="">Lo-Cal ライト</label>
+          <label><input type="radio" name="appicon"><img src="../../asset/calendar-icon-v4.ico" alt="">Lo-Cal ダーク</label>
+        </div>
+        <div class="hint">ウィンドウのタイトルバー・Alt+Tab・起動中のタスクバーと、これからタスクバーにピン留めするときのアイコンを切り替えます。
+          ピン留めはアイコンごとに別になるので、ピン留めしている場合は、選んだアイコンで付け直してください。エクスプローラーでの exe の表示と、スタートメニューやデスクトップのショートカットは変わりません。
+          通知領域のアイコンは Windows の明暗に合わせた線画のままです。</div>
+
+        <div class="row" style="margin-top:10px">
+          <span style="width:90px">フォント（画面）</span>
+          <select><option>Noto Sans JP</option><option>Yu Gothic UI</option><option>Meiryo UI</option>
+            <option>BIZ UDPGothic</option><option>Segoe UI</option><option>システム既定</option></select>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <span style="width:90px">フォント（予定）</span>
+          <select><option>Yu Gothic UI</option><option>Noto Sans JP</option><option>Meiryo UI</option>
+            <option>BIZ UDPGothic</option><option>Segoe UI</option><option>システム既定</option></select>
+        </div>
+        <div class="hint">未インストールのフォントを選んだ場合は、Windows が近いフォントで表示します。
+          ボタンなど一部の表示は次回起動時に切り替わります。</div>
+      </div>
+    </div>
+
+    <div class="page" id="pg-start">
+      <h2>起動と常駐</h2>
+      <div class="card">
+        <div class="row" style="margin-top:10px">
+          <label><input type="checkbox" checked> 通知領域に常駐する</label>
+          <button onclick="toggleMini()">ミニカレンダーを見る（モック）</button>
+        </div>
+        <div class="hint">オンにすると、メインウィンドウを閉じても通知領域に残ります。アイコンのクリックでミニカレンダー（今月の予定と祝日）を開き、
+          右クリックのメニューからメインウィンドウを開く・終了ができます。</div>
+        <div class="row" style="margin-top:10px">
+          <label><input type="checkbox"> Windows へのサインイン時に起動する</label>
+        </div>
+        <div class="hint">オンにすると、Windows のスタートアップに登録します。アプリを別の場所へ移した場合は、移した先で設定し直してください。</div>
+      </div>
+    </div>
+    <div class="hint" style="margin-top:8px">（操作結果はタブの外、画面下部に表示します）</div>
+    </div>
+  </div>
+
+  <div class="status">
+    <span class="ok">● 購読中 2/3 カレンダー</span>
+    <span>最終更新 12:04:31（work.ics を取り込み）</span>
+    <span class="warn">⚠ private.ics: 解析エラー（前回表示を保持）</span>
+    <span class="spacer"></span><span>予定 1,284 件</span>
+  </div>
+</div>
+
+<div class="menu" id="menu"></div>
+
+<!--
+  通知領域のアイコンから開くミニカレンダー（実装の MiniCalendarWindow）。500×600、月表示のみ・右ペインなし。
+  表示位置はフライアウトと同じく画面（作業領域）の右下。アイコンが隠れたインジケーターにある場合は一覧の上へずらす。
+  予定を載せるのは今月だけで、ほかの月は祝日のみ。フォーカスを失ったら閉じる。
+-->
+<div class="mini" id="mini">
+  <div class="mini-head">
+    <b id="miniTtl"></b><span class="spacer"></span>
+    <button onclick="miniMove(-1)">&lt;</button><button onclick="miniMove(-miniOffset)">今月</button><button onclick="miniMove(1)">&gt;</button>
+    <button title="メインウィンドウを開く" onclick="toggleMini()">&#x2197;</button>
+  </div>
+  <div class="mini-grid" id="miniGrid"></div>
+  <!-- 今日の予定。件数に応じて伸び、ウィンドウが画面に収まる高さを上限に「他 N 件」へまとめる。 -->
+  <div class="mini-today" id="miniToday"></div>
+</div>
+
+<!-- 予定の追加・修正（実装の EventEditorDialog）。修正ではカレンダーを変更できない。 -->
+<div class="dlg-back" id="editor" onclick="if(event.target===this)closeEditor()">
+  <div class="dlg">
+    <h3 id="editorTtl">予定を追加</h3>
+    <span>カレンダー</span><select class="wide" id="editorCal"><option>仕事用</option><option>個人用</option></select>
+    <span>件名</span><input class="wide" id="editorSum" placeholder="件名">
+    <span></span><label class="wide"><input type="checkbox" id="editorAllDay"> 終日</label>
+    <span>開始</span><input type="date" value="2026-09-10"><input class="time" type="time" value="09:00">
+    <span>終了</span><input type="date" value="2026-09-10"><input class="time" type="time" value="10:00">
+    <span>場所</span><input class="wide" placeholder="場所">
+    <span>メモ</span><textarea class="wide" rows="3" placeholder="メモ"></textarea>
+    <div class="hint" id="editorHint"></div>
+    <div class="actions"><button onclick="closeEditor()">保存</button><button onclick="closeEditor()">キャンセル</button></div>
+  </div>
+</div>
+
+<script>
+const EVENTS = {
+  4:[{c:'work',t:'スプリント計画',w:'09:30 - 11:00',l:'第2会議室'}],
+  7:[{c:'priv',t:'歯科',w:'18:30 - 19:00',l:'駅前クリニック'}],
+  10:[{c:'work',t:'定例会議',w:'10:00 - 11:00',l:'第1会議室'},
+      {c:'work',t:'設計レビュー',w:'14:00 - 15:30',l:'オンライン'},
+      {c:'priv',t:'ジム',w:'19:00 - 20:00',l:'スポーツクラブ'}],
+  15:[{c:'hol',t:'敬老の日',w:'終日',l:''}],
+  17:[{c:'work',t:'週次report',w:'16:00 - 16:30',l:'Teams'},
+      {c:'work',t:'1on1',w:'17:00 - 17:30',l:'Web'},
+      {c:'priv',t:'買い物',w:'19:00',l:'駅前'},
+      {c:'priv',t:'読書会',w:'20:00',l:'オンライン'}],
+  22:[{c:'hol',t:'秋分の日',w:'終日',l:''}],
+  25:[{c:'work',t:'月次締め',w:'終日',l:''}]
+};
+const HOLIDAYS=[15,22];
+let sel=10;
+// 選択中の予定（"日-連番"）。月・週・日・一覧のどのビューでも同じ扱いにする。
+let selEvent=null;
+
+function build(){
+  const g=document.getElementById('grid'); g.innerHTML='';
+  // 日曜始まり。2026年9月1日は火曜なので、グリッド先頭は 8/30(日)。
+  const first=new Date(2026,8,1);
+  const gridStart=new Date(2026,8,1-first.getDay());
+  // 基本は 5 週。月の日付が 5 週に収まらない月だけ 6 週にする（実装の MonthCellLayout.WeekCount と同じ）。
+  const days=new Date(2026,9,0).getDate();
+  const weeks=Math.max(5,Math.ceil((first.getDay()+days)/7));
+  g.style.setProperty('--weeks',weeks);
+  for(let i=0;i<weeks*7;i++){
+    const date=new Date(gridStart); date.setDate(gridStart.getDate()+i);
+    const other=date.getMonth()!==8;
+    const dow=date.getDay();              // 0=日 ... 6=土
+    const shown=date.getDate();
+    const c=document.createElement('div');
+    c.className='cell'+(other?' other':'')+(dow===6?' sat':'')+(dow===0?' sun':'')
+      +(!other&&HOLIDAYS.includes(shown)?' hol':'')+(!other&&shown===sel?' sel':'');
+    const isToday=!other&&shown===10;
+    c.innerHTML='<div class="d">'+(isToday?'<span class="today">'+shown+'</span>':shown)+'</div>';
+    if(!other && EVENTS[shown]){
+      EVENTS[shown].slice(0,3).forEach((e,i)=>{
+        const key=shown+'-'+i;
+        const chip=document.createElement('div');
+        chip.className='ev c-'+e.c+(selEvent===key?' sel':'');
+        chip.textContent=(e.w==='終日'?'':e.w.slice(0,5)+' ')+e.t;
+        // 予定を選ぶとその日付も選ばれる。セル側のクリックまでは伝えない。
+        chip.onclick=ev=>{ev.stopPropagation();sel=shown;selEvent=key;build();side();};
+        chip.oncontextmenu=ev=>{ev.preventDefault();ev.stopPropagation();
+          sel=shown;selEvent=key;build();side();showMenu(ev,'event',e);};
+        chip.ondblclick=ev=>{ev.stopPropagation();openEditor(false,e);};
+        c.appendChild(chip);
+      });
+      if(EVENTS[shown].length>3){
+        const more=document.createElement('div');
+        more.className='more'; more.textContent='他 '+(EVENTS[shown].length-3)+' 件';
+        c.appendChild(more);
+      }
+    }
+    if(!other) c.onclick=()=>{sel=shown;selEvent=null;build();side();};
+    // 空き領域のダブルクリック・右クリックで、その日に予定を追加する。
+    if(!other){
+      c.ondblclick=()=>openEditor(true);
+      c.oncontextmenu=ev=>{ev.preventDefault();sel=shown;build();side();showMenu(ev,'add');};
+    }
+    g.appendChild(c);
+  }
+}
+function side(){
+  document.getElementById('sideTtl').textContent=
+    '2026年9月'+sel+'日 ('+'日月火水木金土'[new Date(2026,8,sel).getDay()]+')';
+  const l=document.getElementById('list'); l.innerHTML='';
+  const evs=EVENTS[sel]||[];
+  document.querySelector('.sub').textContent=evs.length+' 件の予定 · 右クリックでメニュー';
+  if(!evs.length){l.innerHTML='<div style="color:var(--text-3);font-size:12px;padding:8px">予定はありません</div>';return;}
+  evs.forEach((e,i)=>{
+    const d=document.createElement('div');
+    d.className='item b-'+e.c+(i===0?' sel':'');
+    d.innerHTML='<div class="when">'+e.w+'</div><div class="sum">'+e.t+'</div>'
+      +(e.l?'<div class="loc">'+e.l+'</div>':'');
+    d.oncontextmenu=ev=>{ev.preventDefault();
+      document.querySelectorAll('.item').forEach(x=>x.classList.remove('sel'));
+      d.classList.add('sel');
+      showMenu(ev,'event',e);};
+    d.ondblclick=()=>openEditor(false,e);
+    l.appendChild(d);
+  });
+}
+// 予定の上では「修正 / 削除」、空き領域では「予定を追加」を出す。
+function showMenu(ev,kind,e){
+  const m=document.getElementById('menu');
+  m.innerHTML='';
+  const item=(text,fn,danger)=>{
+    const d=document.createElement('div');
+    d.textContent=text; if(danger) d.style.color='var(--sun)'; d.onclick=fn; m.appendChild(d);
+  };
+  if(kind==='event'){item('修正',()=>openEditor(false,e));item('削除',()=>{},true);}
+  else item('予定を追加',()=>openEditor(true));
+  m.style.display='block'; m.style.left=ev.pageX+'px'; m.style.top=ev.pageY+'px';
+}
+document.addEventListener('click',()=>document.getElementById('menu').style.display='none');
+function openEditor(isNew,e){
+  document.getElementById('editorTtl').textContent=isNew?'予定を追加':'予定を修正';
+  document.getElementById('editorCal').disabled=!isNew;
+  document.getElementById('editorSum').value=isNew?'':e.t;
+  document.getElementById('editorHint').textContent=isNew?'':'修正ではカレンダーを変更できません。';
+  document.getElementById('editor').style.display='flex';
+}
+function closeEditor(){document.getElementById('editor').style.display='none';}
+document.getElementById('editorAllDay').onchange=ev=>
+  document.querySelectorAll('.dlg .time').forEach(x=>x.style.visibility=ev.target.checked?'hidden':'visible');
+
+// 月表示の矢印キー操作。← → が 1 日、↑ ↓ が 1 週間。
+document.addEventListener('keydown',e=>{
+  const days={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7}[e.key];
+  if(days===undefined) return;
+  const next=sel+days;
+  if(next<1||next>30) return;   // モックは 2026 年 9 月のみ
+  sel=next; selEvent=null; build(); side(); e.preventDefault();
+});
+document.querySelectorAll('#views button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('#views button').forEach(x=>x.classList.remove('on'));b.classList.add('on');});
+function setTheme(t,btn){
+  document.querySelectorAll('#theme button').forEach(x=>x.classList.remove('on'));btn.classList.add('on');
+  const dark=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme=dark?'dark':'light';
+}
+
+// カラーテーマのプリセット。実装（Calendar.Core の ColorPresets）と同じ値を持つ。
+// windows は明暗をテーマ設定に任せるため、ここでは定義を持たない。
+const PRESETS={
+  'github-light':{dark:0,bg:'#ffffff',layer:'#f6f8fa',stroke:'#d0d7de',text:'#1f2328',text2:'#656d76',
+    accent:'#0969da',sat:'#0969da',sun:'#cf222e',grid:'#d8dee4',
+    palette:['#0969DA','#1A7F37','#CF222E','#8250DF','#BC4C00','#1B7C83','#BF3989','#9A6700','#6E7781']},
+  'github-dark':{dark:1,bg:'#0d1117',layer:'#161b22',stroke:'#30363d',text:'#e6edf3',text2:'#8b949e',
+    accent:'#58a6ff',sat:'#58a6ff',sun:'#f85149',grid:'#30363d',
+    palette:['#58A6FF','#3FB950','#F85149','#BC8CFF','#FFA657','#39C5CF','#F778BA','#D29922','#8B949E']},
+  'vscode-light':{dark:0,bg:'#ffffff',layer:'#f3f3f3',stroke:'#e0e0e0',text:'#333333',text2:'#616161',
+    accent:'#005fb8',sat:'#0451a5',sun:'#cd3131',grid:'#e0e0e0',
+    palette:['#0451A5','#098658','#CD3131','#AF00DB','#B45309','#0E7490','#A31515','#8F5E15','#616161']},
+  'vscode-dark':{dark:1,bg:'#1e1e1e',layer:'#252526',stroke:'#3c3c3c',text:'#d4d4d4',text2:'#9d9d9d',
+    accent:'#0e70c0',sat:'#569cd6',sun:'#f44747',grid:'#3c3c3c',
+    palette:['#569CD6','#6A9955','#F44747','#C586C0','#CE9178','#4EC9B0','#DCDCAA','#9CDCFE','#9D9D9D']},
+  'tokyonight-light':{dark:0,bg:'#e1e2e7',layer:'#d5d6db',stroke:'#c1c2c7',text:'#343b58',text2:'#6172b0',
+    accent:'#34548a',sat:'#34548a',sun:'#8c4351',grid:'#c1c2c7',
+    palette:['#34548A','#0F4B6E','#385F0D','#5A4A78','#8C4351','#965027','#8F5E15','#6172B0']},
+  'tokyonight-dark':{dark:1,bg:'#1a1b26',layer:'#16161e',stroke:'#292e42',text:'#c0caf5',text2:'#787c99',
+    accent:'#7aa2f7',sat:'#7aa2f7',sun:'#f7768e',grid:'#2f344d',
+    palette:['#7AA2F7','#7DCFFF','#9ECE6A','#BB9AF7','#F7768E','#FF9E64','#E0AF68','#787C99']},
+  'dracula':{dark:1,bg:'#282a36',layer:'#21222c',stroke:'#44475a',text:'#f8f8f2',text2:'#8b95c4',
+    accent:'#bd93f9',sat:'#8be9fd',sun:'#ff5555',grid:'#44475a',
+    palette:['#BD93F9','#FF79C6','#8BE9FD','#50FA7B','#FFB86C','#FF5555','#F1FA8C','#6272A4']}
+};
+
+function setPreset(id){
+  const root=document.documentElement, s=root.style;
+  const themeSeg=document.getElementById('theme');
+  const p=PRESETS[id];
+  ['--bg','--layer','--layer-alt','--stroke','--stroke-strong','--text','--text-2','--text-3',
+   '--accent','--accent-bg','--sat','--sun','--today'].forEach(v=>s.removeProperty(v));
+
+  if(!p){
+    // Windows 標準はテーマ設定（ライト / ダーク / システム）に従う。
+    themeSeg.style.opacity='1'; themeSeg.style.pointerEvents='auto';
+    return;
+  }
+  // 明暗が決まっているプリセットはテーマ設定より優先する。
+  root.dataset.theme=p.dark?'dark':'light';
+  themeSeg.style.opacity='.4'; themeSeg.style.pointerEvents='none';
+
+  s.setProperty('--bg',p.bg); s.setProperty('--layer',p.bg); s.setProperty('--layer-alt',p.layer);
+  s.setProperty('--stroke',p.stroke); s.setProperty('--stroke-strong',p.stroke);
+  s.setProperty('--text',p.text); s.setProperty('--text-2',p.text2); s.setProperty('--text-3',p.text2);
+  s.setProperty('--accent',p.accent); s.setProperty('--accent-bg',p.layer);
+  s.setProperty('--sat',p.sat); s.setProperty('--sun',p.sun); s.setProperty('--today',p.accent);
+  s.setProperty('--grid',p.grid);
+}
+// ミニカレンダー。モックの「今月」は 2026 年 9 月（EVENTS / HOLIDAYS はこの月のデータ）。
+let miniOffset=0;
+function toggleMini(){
+  const m=document.getElementById('mini');
+  m.style.display=m.style.display==='flex'?'none':'flex';
+  miniOffset=0; buildMini();
+}
+function miniMove(d){miniOffset+=d; buildMini();}
+function buildMini(){
+  const first=new Date(2026,8+miniOffset,1), y=first.getFullYear(), mo=first.getMonth();
+  document.getElementById('miniTtl').textContent=y+'年'+(mo+1)+'月';
+  const g=document.getElementById('miniGrid'); g.innerHTML='';
+  '日月火水木金土'.split('').forEach((w,i)=>{const d=document.createElement('div');
+    d.className='w'+(i===0?' sun':i===6?' sat':''); d.textContent=w; g.appendChild(d);});
+  const days=new Date(y,mo+1,0).getDate(), weeks=Math.max(5,Math.ceil((first.getDay()+days)/7));
+  // セルに載せる行数はセルの高さから決まる（実装の MonthCellLayout.Capacity）。500×600 では 5 週で 5 行、6 週で 4 行。
+  const cap=weeks>5?4:5;
+  for(let i=0;i<weeks*7;i++){
+    const date=new Date(y,mo,1-first.getDay()+i), inMonth=date.getMonth()===mo, n=date.getDate();
+    const isCur=miniOffset===0&&inMonth;   // 予定を載せるのは今月だけ
+    const evs=isCur?(EVENTS[n]||[]).filter(e=>e.c!=='hol'):[];
+    const hol=isCur?(EVENTS[n]||[]).find(e=>e.c==='hol'):null;   // モックの祝日は 9 月分のみ
+    const c=document.createElement('div');
+    c.className='c'+(inMonth?'':' other')+(date.getDay()===0?' sun':date.getDay()===6?' sat':'')+(hol?' hol':'');
+    c.innerHTML='<div class="n">'+n+'</div>'+(hol?'<div class="l h">'+hol.t+'</div>':'')
+      +evs.slice(0,evs.length>cap?cap-1:cap).map(e=>'<div class="l c-'+e.c+'">'+e.t+'</div>').join('')
+      +(evs.length>cap?'<div class="l">他 '+(evs.length-cap+1)+' 件</div>':'');
+    g.appendChild(c);
+  }
+  buildToday();
+}
+// 今日の予定（モックの今日は 9/10）。行の高さ 22px、見出し 24px。画面に収まらない分は「他 N 件」。
+function buildToday(){
+  const t=document.getElementById('miniToday'), evs=(EVENTS[10]||[]).filter(e=>e.c!=='hol');
+  const max=window.innerHeight-32-20-36-524-6-24;   // 画面の高さ − 余白・ヘッダー・月表示・見出し
+  const fit=Math.max(1,Math.floor(max/22)), shown=evs.length<=fit?evs.length:Math.max(0,fit-1);
+  t.innerHTML='<b>今日の予定  9月10日（木）</b>'
+    +(evs.length?evs.slice(0,shown).map(e=>'<div class="r"><i class="c-'+e.c+'"></i><span>'+e.w+'</span><span>'+e.t+'</span></div>').join('')
+      :'<div class="more">予定はありません</div>')
+    +(evs.length>shown?'<div class="more">他 '+(evs.length-shown)+' 件</div>':'');
+}
+function toggleSettings(){
+  const c=document.getElementById('calendar'),s=document.getElementById('settings');
+  const on=s.style.display==='grid';
+  s.style.display=on?'none':'grid'; c.style.display=on?'grid':'none';
+  document.getElementById('setbtn').textContent=on?'設定':'カレンダーへ戻る';
+}
+function showPage(nav){
+  document.querySelectorAll('#navlist div').forEach(d=>d.classList.toggle('on',d===nav));
+  document.querySelectorAll('#settings .page').forEach(p=>p.classList.toggle('on',p.id===nav.dataset.page));
+}
+function toggleSidePane(){
+  const side=document.querySelector('.side'), body=document.getElementById('calendar');
+  const on=side.style.display!=='none';
+  side.style.display=on?'none':'flex';
+  body.style.gridTemplateColumns=on?'1fr':'1fr 300px';
+  document.querySelector('.main').style.borderRight=on?'0':'1px solid var(--stroke)';
+}
+function toggleTitleBar(){
+  const custom=document.getElementById('titleBarCheck').checked;
+  document.getElementById('ostitlebar').style.display=custom?'none':'flex';
+  document.getElementById('captions').style.display=custom?'flex':'none';
+  document.querySelector('.cmdbar').classList.toggle('drag',custom);
+}
+function toggleStatusBar(){
+  document.querySelector('.status').style.display=
+    document.getElementById('statusCheck').checked?'flex':'none';
+}
+function shift(n){const t=document.getElementById('ttl');t.textContent='2026年'+(9+n)+'月';}
+function today(){document.getElementById('ttl').textContent='2026年9月';sel=10;build();side();}
+build();side();toggleTitleBar();
+</script>
+</body>
+</html>

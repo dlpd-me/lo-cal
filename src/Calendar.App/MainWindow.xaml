@@ -1,0 +1,201 @@
+<Window
+    x:Class="Calendar.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Calendar.App"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Title="Calendar">
+
+    <Grid x:Name="RootGrid" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!--
+            コマンドバー。独自タイトルバーのときは、この領域がドラッグでの
+            ウィンドウ移動を受け持つ（ボタンの位置だけ入力を通す）。
+        -->
+        <Grid x:Name="CommandBar" Grid.Row="0" Padding="12,8" ColumnSpacing="8"
+              BorderThickness="0,0,0,1"
+              BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+            <!--
+                グリフ(Segoe MDL2)と日本語テキストでは既定の内容高さが異なり、
+                ボタンごとに高さがばらつく。コマンドバー内は高さを固定して揃える。
+            -->
+            <Grid.Resources>
+                <Style TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                    <Setter Property="Height" Value="34" />
+                    <Setter Property="MinWidth" Value="40" />
+                    <Setter Property="Padding" Value="10,0,10,0" />
+                    <Setter Property="FontSize" Value="14" />
+                    <Setter Property="VerticalAlignment" Value="Center" />
+                    <Setter Property="HorizontalContentAlignment" Value="Center" />
+                    <Setter Property="VerticalContentAlignment" Value="Center" />
+                </Style>
+                <!--
+                    表示切替は 4 つのボタンを 1 つの連結コントロールに見せる。
+                    角丸は両端だけに付け、隣り合う枠は負のマージンで 1 本に重ねる。
+                -->
+                <Style TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
+                    <Setter Property="Height" Value="34" />
+                    <Setter Property="MinWidth" Value="44" />
+                    <Setter Property="Padding" Value="10,0,10,0" />
+                    <Setter Property="FontSize" Value="14" />
+                    <Setter Property="CornerRadius" Value="0" />
+                    <Setter Property="VerticalAlignment" Value="Center" />
+                    <Setter Property="HorizontalContentAlignment" Value="Center" />
+                    <Setter Property="VerticalContentAlignment" Value="Center" />
+                </Style>
+            </Grid.Resources>
+
+            <!--
+                左右を等幅の * にすることで、中央の Auto 列がウィンドウ中央に固定される。
+                Auto | * | Auto だと左のタイトル幅の変化で中央列ごと位置がずれてしまう。
+            -->
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4"
+                        HorizontalAlignment="Left" VerticalAlignment="Center">
+                <Button Content="&#xE76B;" FontFamily="Segoe MDL2 Assets" Click="OnPreviousClick"
+                        ToolTipService.ToolTip="前へ" />
+                <Button Content="今日" Click="OnTodayClick" />
+                <Button Content="&#xE76C;" FontFamily="Segoe MDL2 Assets" Click="OnNextClick"
+                        ToolTipService.ToolTip="次へ" />
+                <TextBlock x:Name="PeriodTitle" Margin="12,0,0,0" FontSize="20" FontWeight="SemiBold"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="0" VerticalAlignment="Center">
+                <ToggleButton x:Name="MonthViewButton" Content="月" Click="OnViewButtonClick" Tag="Month"
+                              CornerRadius="4,0,0,4" />
+                <ToggleButton x:Name="WeekViewButton" Content="週" Click="OnViewButtonClick" Tag="Week"
+                              Margin="-1,0,0,0" />
+                <ToggleButton x:Name="DayViewButton" Content="日" Click="OnViewButtonClick" Tag="Day"
+                              Margin="-1,0,0,0" />
+                <ToggleButton x:Name="AgendaViewButton" Content="一覧" Click="OnViewButtonClick" Tag="Agenda"
+                              Margin="-1,0,0,0" CornerRadius="0,4,4,0" />
+            </StackPanel>
+
+            <!--
+                独自タイトルバーのとき、OS が描くボタンと重ならないよう
+                この群だけ右マージンで内側へ寄せる（コマンドバーの Padding を変えると
+                中央の表示切替がウィンドウ中央からずれてしまう）。
+            -->
+            <StackPanel x:Name="CommandBarRightGroup" Grid.Column="2" Orientation="Horizontal" Spacing="4"
+                        HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button Content="&#xE710;" FontFamily="Segoe MDL2 Assets" Click="OnAddEventClick"
+                        ToolTipService.ToolTip="予定を追加" />
+                <Button Content="&#xE72C;" FontFamily="Segoe MDL2 Assets" Click="OnReloadClick"
+                        ToolTipService.ToolTip="今すぐ再読み込み" />
+                <!-- 連結ボタン用に CornerRadius=0 を既定にしているため、ここは明示的に戻す。 -->
+                <ToggleButton x:Name="SidePaneToggle" Content="&#xE90D;" FontFamily="Segoe MDL2 Assets"
+                              CornerRadius="4" Click="OnToggleSidePaneClick"
+                              ToolTipService.ToolTip="スケジュール一覧の表示 / 非表示" />
+                <Button Content="&#xE713;" FontFamily="Segoe MDL2 Assets" Click="OnSettingsClick"
+                        ToolTipService.ToolTip="設定" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 本体: 左=カレンダー / 右=スケジュール一覧 -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MinWidth="360" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="SidePaneColumn" Width="300" MinWidth="220" />
+            </Grid.ColumnDefinitions>
+
+            <Grid x:Name="ViewHost" Grid.Column="0" Margin="12" />
+
+            <!-- 右ペインの幅を変えるスプリッター。対象列はコードビハインドで設定する。 -->
+            <local:PaneSplitter x:Name="SidePaneSplitter" Grid.Column="1" />
+
+            <Grid x:Name="SidePane" Grid.Column="2" BorderThickness="1,0,0,0"
+                  BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                  Background="{ThemeResource LayerFillColorDefaultBrush}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0" Padding="12,10,12,6">
+                    <TextBlock x:Name="ScheduleTitle" FontSize="15" FontWeight="SemiBold" Text="" />
+                    <TextBlock x:Name="ScheduleSubtitle" FontSize="11" Opacity="0.7" Text="" />
+                </StackPanel>
+
+                <ListView x:Name="ScheduleList" Grid.Row="1" Padding="6,0,6,8"
+                          RightTapped="OnScheduleListRightTapped"
+                          SelectionMode="Single" IsItemClickEnabled="False">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="Margin" Value="0,0,0,4" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="local:ScheduleItem">
+                            <Grid Padding="8,6" ColumnSpacing="8" Background="Transparent"
+                                  RightTapped="OnScheduleItemRightTapped"
+                                  DoubleTapped="OnScheduleItemDoubleTapped">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="4" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.ContextFlyout>
+                                    <MenuFlyout>
+                                        <MenuFlyoutItem Text="修正" Click="OnEditScheduleClick">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE70F;" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutItem Text="削除" Click="OnDeleteScheduleClick">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE74D;" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                    </MenuFlyout>
+                                </Grid.ContextFlyout>
+
+                                <Rectangle Grid.Column="0" Fill="{x:Bind ColorBrush}" RadiusX="2" RadiusY="2" />
+                                <StackPanel Grid.Column="1">
+                                    <!-- 1段目: 日時 (8pt) -->
+                                    <TextBlock Text="{x:Bind TimeText}" Opacity="0.75"
+                                               FontSize="{StaticResource SmallFontSize}" />
+                                    <!-- 2段目: タイトル -->
+                                    <TextBlock Text="{x:Bind Summary}" TextWrapping="Wrap" />
+                                    <!-- 3段目: 場所 (8pt) -->
+                                    <TextBlock Text="{x:Bind Location}" Opacity="0.75"
+                                               Visibility="{x:Bind LocationVisibility}"
+                                               FontSize="{StaticResource SmallFontSize}" />
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+        </Grid>
+
+        <!-- ステータスバー -->
+        <Grid x:Name="StatusBar" Grid.Row="2" Padding="12,6" ColumnSpacing="12"
+              BorderThickness="0,1,0,0"
+              BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="StatusText" Grid.Column="0" FontSize="11" Opacity="0.8" Text="" />
+            <TextBlock x:Name="ErrorText" Grid.Column="1" FontSize="11" TextTrimming="CharacterEllipsis"
+                       Foreground="{ThemeResource SystemFillColorCautionBrush}" Text="" />
+            <TextBlock x:Name="CountText" Grid.Column="2" FontSize="11" Opacity="0.8" Text="" />
+        </Grid>
+    </Grid>
+</Window>

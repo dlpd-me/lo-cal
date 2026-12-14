@@ -1,0 +1,249 @@
+using Calendar.Core.Models;
+using Calendar.Core.Services;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace Calendar.App;
+
+/// <summary>
+/// 予定の追加・修正ダイアログ。入力欄を <see cref="EventDraft"/> と相互に写すだけで、
+/// 検証と予定への変換は Core 側（<see cref="EventDraft.Validate"/> / <see cref="EventDraft.ToEvent"/>）に任せる。
+/// </summary>
+internal sealed class EventEditorDialog
+{
+    private readonly EventDraft _draft;
+    private readonly IReadOnlyList<CalendarSource> _sources;
+
+    private readonly ComboBox _calendarBox = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly TextBox _summaryBox = new() { PlaceholderText = "件名" };
+    private readonly CheckBox _allDayBox = new() { Content = "終日" };
+    private readonly CalendarDatePicker _startDate = new() { DateFormat = "{year.full}/{month.integer}/{day.integer}" };
+    private readonly TimePicker _startTime = new() { ClockIdentifier = "24HourClock", MinuteIncrement = 5 };
+    private readonly CalendarDatePicker _endDate = new() { DateFormat = "{year.full}/{month.integer}/{day.integer}" };
+    private readonly TimePicker _endTime = new() { ClockIdentifier = "24HourClock", MinuteIncrement = 5 };
+    private readonly TextBox _locationBox = new() { PlaceholderText = "場所" };
+    private readonly TextBox _descriptionBox = new()
+    {
+        PlaceholderText = "メモ",
+        AcceptsReturn = true,
+        TextWrapping = TextWrapping.Wrap,
+        Height = 80,
+    };
+    private readonly TextBlock _errorText = new()
+    {
+        Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCriticalBrush"],
+        TextWrapping = TextWrapping.Wrap,
+        Visibility = Visibility.Collapsed,
+    };
+
+    /// <summary>開始を動かしたとき終了を連動させるための、直前の長さ。</summary>
+    private TimeSpan _duration;
+    private bool _syncing;
+
+    private EventEditorDialog(EventDraft draft, IReadOnlyList<CalendarSource> sources)
+    {
+        _draft = draft;
+        _sources = sources;
+    }
+
+    /// <summary>ダイアログを表示し、保存が押されたら入力を反映した下書きを返す。取り消しなら null。</summary>
+    public static async Task<EventDraft?> ShowAsync(
+        XamlRoot xamlRoot, EventDraft draft, IReadOnlyList<CalendarSource> sources)
+    {
+        var editor = new EventEditorDialog(draft, sources);
+        return await editor.ShowCoreAsync(xamlRoot) ? draft : null;
+    }
+
+    private async Task<bool> ShowCoreAsync(XamlRoot xamlRoot)
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = xamlRoot,
+            Title = _draft.IsNew ? "予定を追加" : "予定を修正",
+            Content = BuildContent(),
+            PrimaryButtonText = "保存",
+            CloseButtonText = "キャンセル",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            ReadInputs();
+            if (_draft.Validate() is { } error)
+            {
+                _errorText.Text = error;
+                _errorText.Visibility = Visibility.Visible;
+                args.Cancel = true;
+            }
+        };
+        dialog.Opened += (_, _) => _summaryBox.Focus(FocusState.Programmatic);
+
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+    }
+
+    private FrameworkElement BuildContent()
+    {
+        foreach (var source in _sources)
+        {
+            _calendarBox.Items.Add(source.Name);
+        }
+
+        _calendarBox.SelectedIndex = Math.Max(0, IndexOfSource(_draft.SourceId));
+        // 修正ではカレンダーを移せない（CalendarService.SaveEventAsync）。
+        _calendarBox.IsEnabled = _draft.IsNew;
+
+        _summaryBox.Text = _draft.Summary;
+        _locationBox.Text = _draft.Location;
+        _descriptionBox.Text = _draft.Description;
+        _allDayBox.IsChecked = _draft.IsAllDay;
+        _startDate.Date = new DateTimeOffset(_draft.Start.Date);
+        _startTime.SelectedTime = _draft.Start.TimeOfDay;
+        _endDate.Date = new DateTimeOffset(_draft.End.Date);
+        _endTime.SelectedTime = _draft.End.TimeOfDay;
+        _duration = _draft.End - _draft.Start;
+
+        _allDayBox.Checked += (_, _) => ApplyAllDay();
+        _allDayBox.Unchecked += (_, _) => ApplyAllDay();
+        _startDate.DateChanged += (_, _) => OnStartChanged();
+        _startTime.SelectedTimeChanged += (_, _) => OnStartChanged();
+        _endDate.DateChanged += (_, _) => RememberDuration();
+        _endTime.SelectedTimeChanged += (_, _) => RememberDuration();
+
+        var grid = new Grid { RowSpacing = 8, ColumnSpacing = 8, MinWidth = 400 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var row = 0;
+        AddRow(grid, ref row, "カレンダー", _calendarBox);
+        AddRow(grid, ref row, "件名", _summaryBox);
+        AddRow(grid, ref row, string.Empty, _allDayBox);
+        AddRow(grid, ref row, "開始", _startDate, _startTime);
+        AddRow(grid, ref row, "終了", _endDate, _endTime);
+        AddRow(grid, ref row, "場所", _locationBox);
+        AddRow(grid, ref row, "メモ", _descriptionBox);
+
+        var panel = new StackPanel { Spacing = 8 };
+        panel.Children.Add(grid);
+
+        if (_draft.IsSeries)
+        {
+            panel.Children.Add(Hint("繰り返し予定のため、シリーズ全体（初回の日時）を修正します。"));
+        }
+
+        if (!_draft.IsNew && FindSource(_draft.SourceId) is { HasSubscription: true, UpdateMode: not CalendarUpdateMode.Incremental })
+        {
+            panel.Children.Add(Hint("このカレンダーは購読ファイルと同期しているため、次の取り込みで修正が失われることがあります。"));
+        }
+
+        panel.Children.Add(_errorText);
+        ApplyAllDay();
+        return new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    }
+
+    private static TextBlock Hint(string text) => new()
+    {
+        Text = text,
+        FontSize = 12,
+        Opacity = 0.7,
+        TextWrapping = TextWrapping.Wrap,
+    };
+
+    private static void AddRow(Grid grid, ref int row, string label, FrameworkElement input, FrameworkElement? extra = null)
+    {
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var text = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetRow(text, row);
+        grid.Children.Add(text);
+
+        Grid.SetRow(input, row);
+        Grid.SetColumn(input, 1);
+        if (extra is null)
+        {
+            Grid.SetColumnSpan(input, 2);
+        }
+        else
+        {
+            input.HorizontalAlignment = HorizontalAlignment.Stretch;
+            Grid.SetRow(extra, row);
+            Grid.SetColumn(extra, 2);
+            grid.Children.Add(extra);
+        }
+
+        grid.Children.Add(input);
+        row++;
+    }
+
+    private void ApplyAllDay()
+    {
+        var allDay = _allDayBox.IsChecked == true;
+        _startTime.Visibility = allDay ? Visibility.Collapsed : Visibility.Visible;
+        _endTime.Visibility = allDay ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>開始を動かしたら、長さを保ったまま終了も動かす。</summary>
+    private void OnStartChanged()
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        _syncing = true;
+        try
+        {
+            var end = ReadStart() + _duration;
+            _endDate.Date = new DateTimeOffset(end.Date);
+            _endTime.SelectedTime = end.TimeOfDay;
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
+    private void RememberDuration()
+    {
+        if (!_syncing)
+        {
+            _duration = ReadEnd() - ReadStart();
+        }
+    }
+
+    private DateTime ReadStart() =>
+        (_startDate.Date?.Date ?? _draft.Start.Date) + (_startTime.SelectedTime ?? TimeSpan.Zero);
+
+    private DateTime ReadEnd() =>
+        (_endDate.Date?.Date ?? _draft.End.Date) + (_endTime.SelectedTime ?? TimeSpan.Zero);
+
+    private void ReadInputs()
+    {
+        if (_draft.IsNew && _calendarBox.SelectedIndex >= 0 && _calendarBox.SelectedIndex < _sources.Count)
+        {
+            _draft.SourceId = _sources[_calendarBox.SelectedIndex].Id;
+        }
+
+        _draft.Summary = _summaryBox.Text;
+        _draft.Location = _locationBox.Text;
+        _draft.Description = _descriptionBox.Text;
+        _draft.IsAllDay = _allDayBox.IsChecked == true;
+        _draft.Start = _draft.IsAllDay ? ReadStart().Date : ReadStart();
+        _draft.End = _draft.IsAllDay ? ReadEnd().Date : ReadEnd();
+    }
+
+    private int IndexOfSource(string sourceId)
+    {
+        for (var i = 0; i < _sources.Count; i++)
+        {
+            if (_sources[i].Id == sourceId)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private CalendarSource? FindSource(string sourceId) => _sources.FirstOrDefault(s => s.Id == sourceId);
+}

@@ -1,0 +1,83 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>Calendar.App</RootNamespace>
+    <AssemblyName>Calendar</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x86;x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x86;win-x64;win-arm64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <!-- アンパッケージ（インストーラ配布）で動かす。 -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <EnableMsixTooling>false</EnableMsixTooling>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <ApplicationDisplayName>Calendar</ApplicationDisplayName>
+    <!-- exe に埋め込むアイコン（エクスプローラー・タスクバー用）。 -->
+    <ApplicationIcon>..\..\asset\calendar-icon-v4.ico</ApplicationIcon>
+    <!-- 多重起動の判定を XAML の起動前に行うため、エントリポイントは Program.cs に自前で置く。 -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <!-- プロパティ「詳細」タブの「ファイルの説明」。タスクマネージャーのプロセス名にも使われる。 -->
+    <AssemblyTitle>Calendar</AssemblyTitle>
+  </PropertyGroup>
+
+  <!--
+    製品名に動作環境を付ける（例: Lo-Cal (Calendar App) (x64)）。
+    発行は -r win-x64 で行うため RuntimeIdentifier を優先し、無ければ -p:Platform を使う。
+  -->
+  <PropertyGroup>
+    <_ProductArch Condition="'$(RuntimeIdentifier)' == 'win-x64'">x64</_ProductArch>
+    <_ProductArch Condition="'$(RuntimeIdentifier)' == 'win-x86'">x86</_ProductArch>
+    <_ProductArch Condition="'$(RuntimeIdentifier)' == 'win-arm64'">ARM64</_ProductArch>
+    <_ProductArch Condition="'$(_ProductArch)' == '' AND '$(Platform)' != '' AND '$(Platform)' != 'AnyCPU'">$(Platform)</_ProductArch>
+    <Product Condition="'$(_ProductArch)' != ''">$(Product) ($(_ProductArch))</Product>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- ウィンドウのタイトルバー用に実行時からも参照できるよう出力へコピーする。 -->
+    <Content Include="..\..\asset\calendar-icon-v4.ico" Link="Assets\calendar.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- ショートカット用に灰紫のアイコンも同梱する。 -->
+    <Content Include="..\..\asset\calendar-icon-v4-mist.ico" Link="Assets\calendar-mist.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <!-- 通知領域の背景に応じて切り替える線画。 -->
+    <Content Include="..\..\asset\calendar-tray-black.ico;..\..\asset\calendar-tray-white.ico" Link="Assets\%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.7.250606001" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.1742" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Calendar.Core\Calendar.Core.csproj" />
+  </ItemGroup>
+
+  <!--
+    WinUI3 のアンパッケージ発行では、XAML のコンパイル結果 (*.xbf) と
+    リソースインデックス (*.pri) が publish 出力に含まれず、起動時に
+    0xC000027B (stowed exception) で落ちる。ビルド出力から明示的に補う。
+  -->
+  <Target Name="AddWinUiAssetsToPublish" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <!-- フレームワーク側の .pri は既に発行されるため、アプリ自身の分だけを補う。 -->
+      <_WinUiPublishAsset Include="$(OutDir)$(AssemblyName).pri" />
+      <_WinUiPublishAsset Include="$(OutDir)*.xbf" />
+      <ResolvedFileToPublish Include="@(_WinUiPublishAsset)">
+        <RelativePath>%(Filename)%(Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+
+</Project>
