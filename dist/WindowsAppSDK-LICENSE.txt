@@ -4,8 +4,8 @@ Windows App SDK の使用許諾条件
 これは、同梱する Windows App SDK に適用される Microsoft の条件です。
 Lo-Cal 本体の MIT ライセンスとは別の条件です。
 
-対象: Microsoft.WindowsAppSDK 1.7.250606001（NuGet パッケージ）
-原文: https://www.nuget.org/packages/Microsoft.WindowsAppSDK/1.7.250606001/License
+対象: Microsoft.WindowsAppSDK.WinUI 2.7.2（NuGet パッケージ）
+原文: https://www.nuget.org/packages/Microsoft.WindowsAppSDK.WinUI/2.7.2/License
 
 この配布物（インストーラー版・ZIP 版）には、Calendar.exe の実行に必要な
 Windows App SDK のファイル（Microsoft の再配布可能なコード）が含まれています。
@@ -26,7 +26,7 @@ Terms below. Lo-Cal itself is licensed under the MIT License (see LICENSE.txt).
 By installing the software, or by running Calendar.exe from the ZIP package,
 you agree to these terms. If you do not agree, do not install or run it.
 
-以下、Microsoft.WindowsAppSDK 1.7.250606001 の license.txt の原文
+以下、Microsoft.WindowsAppSDK.WinUI 2.7.2 の license.txt の原文
 ------------------------------------------------------------------
 
 MICROSOFT SOFTWARE LICENSE TERMS
@@ -55,9 +55,11 @@ These license terms are an agreement between you and Microsoft Corporation (or o
 
     a) Distribution Rights. The code and test files described below are distributable if included with the software.
 
-        i. Image Library. You may copy and distribute images, graphics, and animations in the Image Library as described in the software documentation; and
+        i. Any files that are binplaced with your application by the WindowsAppSDK NuGet package are, by definition, permitted to be redistributed.  This applies to both framework package dependent and self-contained deployments.
 
-        ii. Third Party Distribution. You may permit distributors of your applications to copy and distribute any of this distributable code you elect to distribute with your applications.
+        ii. Image Library. You may copy and distribute images, graphics, and animations in the Image Library as described in the software documentation; and
+
+        iii. Third Party Distribution. You may permit distributors of your applications to copy and distribute any of this distributable code you elect to distribute with your applications.
 
     b) Distribution Requirements. For any code you distribute, you must:
 

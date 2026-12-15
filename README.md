@@ -84,7 +84,7 @@ UI モックは [doc/mock/index.html](doc/mock/index.html) を参照してくだ
 
 ## 使う前に（Windows App SDK の使用許諾条件）
 
-Lo-Cal 本体は MIT ライセンスです。配布物（インストーラー版・ZIP 版）に同梱する Windows App SDK には、[Microsoft の使用許諾条件](https://www.nuget.org/packages/Microsoft.WindowsAppSDK/1.7.250606001/License)が別途適用されます。条件を読み、同意する場合のみ使用してください。全文は配布物の `WindowsAppSDK-LICENSE.txt` にも入っています。
+Lo-Cal 本体は MIT ライセンスです。配布物（インストーラー版・ZIP 版）に同梱する Windows App SDK には、[Microsoft の使用許諾条件](https://www.nuget.org/packages/Microsoft.WindowsAppSDK.WinUI/2.7.2/License)が別途適用されます。条件を読み、同意する場合のみ使用してください。全文は配布物の `WindowsAppSDK-LICENSE.txt` にも入っています。
 
 - インストーラー版: インストールの途中で条件の全文が表示され、同意した場合のみインストールを続けられます。
 - ZIP 版: `Calendar.exe` を起動すると、この条件に同意したものとみなします。同意しない場合は起動しないでください。
@@ -109,15 +109,20 @@ Release によっては `Calendar-Update-v<版>-win-x64.zip`（差分パッケ�
 
 ## 技術スタック
 
-- .NET 9 / C#
-- WinUI3（Windows App SDK 1.7、アンパッケージ実行）
+- .NET 10 / C#
+- WinUI3（Windows App SDK 2.7、アンパッケージ実行）
 - xUnit（`Calendar.Core` の単体テスト）
 
 ## ビルドと実行
 
-前提: .NET 9 以降の SDK と、Visual Studio 2022/18 の「Windows アプリケーション開発」ワークロード
+前提: .NET 10 以降の SDK と、Visual Studio 18 以降の「Windows アプリケーション開発」ワークロード
 （WinUI3 の `resources.pri` を生成する MSBuild タスクが必要）。
-`Directory.Build.props` が標準的な Visual Studio の導入先を自動探索します。
+Visual Studio（IDE）で .NET 10 をターゲットにしてビルドできるのは 18 以降です。
+
+下の `dotnet` コマンドでビルドするときは、`Directory.Build.props` が Visual Studio の導入先から
+`resources.pri` の生成タスクだけを探して使います。Visual Studio 2022 の導入先も探しますが、
+これは生成タスクを借りるだけで、Visual Studio 2022 の IDE で .NET 10 のプロジェクトを扱うことは
+Microsoft のサポート対象外です。
 
 ```bash
 dotnet build Calendar.sln

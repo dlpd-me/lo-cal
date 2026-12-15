@@ -58,7 +58,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
 
       - name: ビルド
         # アプリ（WinUI3）も含めてソリューション全体をビルドする。Calendar.App は x64 で
@@ -94,7 +94,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
 
       - name: 発行
         # .NET ランタイムと Windows App Runtime を同梱する自己完結構成（利用者に前提ランタイムを求めない）。
@@ -121,12 +121,41 @@ jobs:
         # （版を上げたのに条件の全文や案内のリンクを差し替え忘れた場合）。
         run: |
           [xml]$proj = Get-Content src/Calendar.App/Calendar.App.csproj
-          $sdk = @($proj.Project.ItemGroup.PackageReference | Where-Object { $_.Include -eq 'Microsoft.WindowsAppSDK' })[0].Version
-          if (-not $sdk) { throw 'Calendar.App.csproj から Microsoft.WindowsAppSDK の版を読めません' }
+          # 参照するのは WinUI の部品パッケージだけ（まとめ役の Microsoft.WindowsAppSDK は AI・機械学習の部品まで引き込むため）。
+          $sdk = @($proj.Project.ItemGroup.PackageReference | Where-Object { $_.Include -eq 'Microsoft.WindowsAppSDK.WinUI' })[0].Version
+          if (-not $sdk) { throw 'Calendar.App.csproj から Microsoft.WindowsAppSDK.WinUI の版を読めません' }
           $stale = 'dist/WindowsAppSDK-LICENSE.txt', 'dist/README.txt', 'dist/THIRD-PARTY-NOTICES.txt' |
-            Where-Object { -not (Select-String -Path $_ -SimpleMatch "Microsoft.WindowsAppSDK/$sdk/License" -Quiet) }
+            Where-Object { -not (Select-String -Path $_ -SimpleMatch "Microsoft.WindowsAppSDK.WinUI/$sdk/License" -Quiet) }
           if ($stale) { throw "Windows App SDK $sdk の使用許諾条件を指していない文書があります: $($stale -join ', ')" }
           Write-Host "Windows App SDK $sdk の使用許諾条件を同梱します"
+
+      - name: 同梱する .NET ランタイムの版を確かめる
+        # 自己完結版は利用者の PC のランタイム更新で直らないので、同梱する版を csproj の
+        # BundledNetRuntimeVersion で明示している（SDK に任せると、SDK の出た時点の古いパッチが入る）。
+        # 発行物の Calendar.deps.json が実際にその版を同梱しているか、第三者通知の付録 A がその版のものかを確かめる。
+        # ランナーにより新しいパッチがあれば、上げ忘れとして警告する（止めはしない）。
+        run: |
+          [xml]$proj = Get-Content src/Calendar.App/Calendar.App.csproj
+          $pinned = @($proj.Project.PropertyGroup.BundledNetRuntimeVersion | Where-Object { $_ })[0]
+          if (-not $pinned) { throw 'Calendar.App.csproj から BundledNetRuntimeVersion を読めません' }
+          $deps = Get-Content (Join-Path $env:PUBLISH_DIR 'Calendar.deps.json') -Raw | ConvertFrom-Json
+          $packs = @($deps.libraries.PSObject.Properties.Name | Where-Object { $_ -like 'runtimepack.Microsoft.NETCore.App.Runtime.*' })
+          if ($packs.Count -ne 1) { throw "Calendar.deps.json に .NET のランタイムパックが 1 つではありません: $($packs -join ', ')" }
+          $bundled = $packs[0].Split('/')[1]
+          if ($bundled -ne $pinned) { throw "同梱された .NET ランタイムは $bundled で、指定した $pinned と違います" }
+          if (-not (Select-String -Path dist/THIRD-PARTY-NOTICES.txt -SimpleMatch "Microsoft.NETCore.App.Runtime.win-x64 $pinned" -Quiet)) {
+            throw "dist/THIRD-PARTY-NOTICES.txt の付録 A が .NET ランタイム $pinned のものではありません"
+          }
+          $major = ([version]$pinned).Major
+          $latest = dotnet --list-runtimes |
+            Where-Object { $_ -match '^Microsoft\.NETCore\.App (\d+\.\d+\.\d+) ' } |
+            ForEach-Object { [version]$Matches[1] } |
+            Where-Object { $_.Major -eq $major } |
+            Sort-Object -Descending | Select-Object -First 1
+          if ($latest -and $latest -gt [version]$pinned) {
+            Write-Host "::warning::.NET ランタイム $latest が出ています。同梱する版（$pinned）を上げてください（Calendar.App.csproj の BundledNetRuntimeVersion と THIRD-PARTY-NOTICES.txt の付録 A）"
+          }
+          Write-Host ".NET ランタイム $bundled を同梱します"
 
       - name: 発行物を検証
         # 版は発行した Calendar.exe の製品バージョン（MinVer がタグから決めた版）から取り、

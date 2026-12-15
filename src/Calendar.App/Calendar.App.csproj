@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>Calendar.App</RootNamespace>
     <AssemblyName>Calendar</AssemblyName>
@@ -54,9 +54,33 @@
     </Content>
   </ItemGroup>
 
+  <!--
+    自己完結の発行に同梱する .NET ランタイムの版。SDK は自分の出た時点の最新パッチ
+    （LatestRuntimeFrameworkVersion）を同梱するため、ランナーの SDK が古いと最新のセキュリティ修正を
+    含まないランタイムが入る（2026-12-15、SDK 10.0.405 で 10.0.15 が入った）。版を明示して揃える。
+    新しいパッチが出たら上げ、dist/THIRD-PARTY-NOTICES.txt の付録 A も差し替える（CI が確かめる）。
+    RuntimeFrameworkVersion は使わない。Windows SDK の参照パック（Microsoft.Windows.SDK.NET.Ref）の版まで
+    同じ値に縛られ、復元に失敗するため。.NET 本体（Microsoft.NETCore.App）の「最新パッチ」だけを差し替える。
+    この値が効くのは最新パッチを使う自己完結の発行だけで、フレームワーク依存の Debug 実行には影響しない。
+  -->
+  <PropertyGroup>
+    <BundledNetRuntimeVersion>10.0.16</BundledNetRuntimeVersion>
+  </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.7.250606001" />
-    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.1742" />
+    <!-- 対象の版ごとに 1 件ずつあるが、使われるのは TargetFramework（net10.0）のものだけ。 -->
+    <KnownFrameworkReference Update="Microsoft.NETCore.App"
+                             LatestRuntimeFrameworkVersion="$(BundledNetRuntimeVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      Windows App SDK はまとめ役のパッケージ（Microsoft.WindowsAppSDK）ではなく、WinUI の部品だけを参照する。
+      2.x のまとめ役は AI・機械学習（ONNX Runtime・DirectML）の部品まで引き込み、自己完結の発行物に
+      それらの DLL と別の使用許諾条件が入るため。WinUI は Base・Foundation・InteractiveExperiences を引き込む。
+      版を上げたら dist/ の使用許諾条件と NOTICE も差し替える（差し替え忘れは CI が版の食い違いで止める）。
+    -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />
   </ItemGroup>
 
   <ItemGroup>

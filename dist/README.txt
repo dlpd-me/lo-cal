@@ -40,7 +40,7 @@ ZIP に同梱する Windows App SDK には Microsoft の使用許諾条件が適
 ZIP 版の Calendar.exe を起動すると、この条件に同意したものとみなします。
 同意しない場合は起動しないでください。
 条件の全文は ZIP に同梱の WindowsAppSDK-LICENSE.txt にあります。原文は次の場所です。
-https://www.nuget.org/packages/Microsoft.WindowsAppSDK/1.7.250606001/License
+https://www.nuget.org/packages/Microsoft.WindowsAppSDK.WinUI/2.7.2/License
 
 1. ZIP を展開します。フォルダーごと好きな場所に置けます。
 2. Calendar.exe を実行します。
