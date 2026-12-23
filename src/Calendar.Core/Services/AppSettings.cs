@@ -53,6 +53,10 @@ public sealed class CalendarSourceSetting
 
     public bool IsHolidayCalendar { get; set; }
 
+    public bool RingImportedAlarms { get; set; } = true;
+
+    public bool ApplyDefaultAlarms { get; set; }
+
     public static CalendarSourceSetting From(CalendarSource source) => new()
     {
         Id = source.Id,
@@ -66,6 +70,8 @@ public sealed class CalendarSourceSetting
         ColorHex = source.ColorHex,
         IsVisible = source.IsVisible,
         IsHolidayCalendar = source.IsHolidayCalendar,
+        RingImportedAlarms = source.RingImportedAlarms,
+        ApplyDefaultAlarms = source.ApplyDefaultAlarms,
     };
 
     public CalendarSource ToSource() => new()
@@ -81,6 +87,8 @@ public sealed class CalendarSourceSetting
         ColorHex = ColorHex,
         IsVisible = IsVisible,
         IsHolidayCalendar = IsHolidayCalendar,
+        RingImportedAlarms = RingImportedAlarms,
+        ApplyDefaultAlarms = ApplyDefaultAlarms,
     };
 }
 
@@ -112,6 +120,16 @@ public static class FontOptions
     /// <summary>設定値を正規化する。空や空白ならシステム既定として扱う。</summary>
     public static string Normalize(string? family) =>
         string.IsNullOrWhiteSpace(family) ? System : family.Trim();
+}
+
+/// <summary>出した通知の記録。</summary>
+public sealed class DeliveredAlarm
+{
+    /// <summary>どの予定のどの回の、いつの通知か（<see cref="AlarmNotice.Key"/>）。</summary>
+    public string Key { get; set; } = string.Empty;
+
+    /// <summary>鳴らす時刻（UTC）。古い記録を捨てるのに使う。</summary>
+    public DateTime FireAtUtc { get; set; }
 }
 
 public sealed class AppSettings
@@ -160,6 +178,21 @@ public sealed class AppSettings
 
     /// <summary>CATEGORIES による色分け規則。上から順に評価する。</summary>
     public List<CategoryColorRule> CategoryColors { get; set; } = new();
+
+    /// <summary>予定の通知を出すか。</summary>
+    public bool NotificationsEnabled { get; set; } = true;
+
+    /// <summary>時間指定の予定の既定の通知（開始の何分前か。最大 2 件）。</summary>
+    public List<int> DefaultTimedAlarmMinutes { get; set; } = new() { 15 };
+
+    /// <summary>終日の予定の既定の通知（当日 0:00 からの分。前日 9:00 は -900）。null なら通知しない。</summary>
+    public int? DefaultAllDayAlarmMinutes { get; set; }
+
+    /// <summary>通知を最後に確かめた時刻（UTC）。止まっていた間に過ぎた通知を、次の起動で拾うために持つ。</summary>
+    public DateTime? LastAlarmCheckUtc { get; set; }
+
+    /// <summary>出した通知。時計が戻されても、同じ通知を繰り返さないために持つ。</summary>
+    public List<DeliveredAlarm> DeliveredAlarms { get; set; } = new();
 
     public int PollIntervalSeconds { get; set; } = 30;
 }

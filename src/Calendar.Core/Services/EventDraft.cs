@@ -15,9 +15,6 @@ public sealed class EventDraft
     /// <summary>新規予定の既定の長さ。</summary>
     public static readonly TimeSpan DefaultDuration = TimeSpan.FromHours(1);
 
-    /// <summary>時刻の指定が無い新規予定の開始時刻。</summary>
-    public const int DefaultStartHour = 9;
-
     public string SourceId { get; set; } = string.Empty;
 
     public string Summary { get; set; } = string.Empty;
@@ -32,29 +29,132 @@ public sealed class EventDraft
 
     public DateTime End { get; set; }
 
+    /// <summary>時間指定にしたときの通知（最大 <see cref="AlarmPlanner.MaxTimed"/> 件）。</summary>
+    public IReadOnlyList<EventAlarm> TimedAlarms { get; set; } = Array.Empty<EventAlarm>();
+
+    /// <summary>終日にしたときの通知（最大 <see cref="AlarmPlanner.MaxAllDay"/> 件）。</summary>
+    public IReadOnlyList<EventAlarm> AllDayAlarms { get; set; } = Array.Empty<EventAlarm>();
+
+    /// <summary>今の「終日」の指定で使う通知。</summary>
+    public IReadOnlyList<EventAlarm> Alarms => IsAllDay ? AllDayAlarms : TimedAlarms;
+
     /// <summary>修正元の予定。null なら新規。</summary>
     public CalendarEvent? Original { get; init; }
+
+    /// <summary>読み込んだときの通知。変えたかどうかの判定に使う。</summary>
+    private IReadOnlyList<EventAlarm> LoadedAlarms { get; init; } = Array.Empty<EventAlarm>();
+
+    /// <summary>新規予定を追加するときに選んでいた日と、最初に入れた開始。終日へ切り替えるときに使う。</summary>
+    private DateOnly SelectedDate { get; init; }
+
+    private DateTime InitialStart { get; init; }
+
+    /// <summary>時間指定の開始を、最初の値から一度でも変えたか。変えたら <see cref="SelectedDate"/> へは戻さない。</summary>
+    private bool _startChanged;
+
+    /// <summary>終日を外したときの終日の日付と、そのとき戻した時間指定の入力。</summary>
+    private (DateOnly First, DateOnly Last, DateTime Start, DateTime End)? _lastAllDay;
 
     public bool IsNew => Original is null;
 
     /// <summary>繰り返し予定のマスタを修正する（シリーズ全体が対象になる）か。</summary>
     public bool IsSeries => Original is { Rule: not null, RecurrenceId: null };
 
-    /// <summary>新規予定の既定値。時刻の指定が無ければ <see cref="DefaultStartHour"/> 時から 1 時間。</summary>
-    public static EventDraft ForNew(string sourceId, DateOnly date, int? hour = null, bool allDay = false)
+    /// <summary>
+    /// 新規予定の既定値。時刻の指定が無ければ <see cref="DefaultStart"/> から <see cref="DefaultDuration"/>。
+    /// </summary>
+    /// <param name="now">現在のローカル時刻。</param>
+    public static EventDraft ForNew(string sourceId, DateOnly date, DateTime now, int? hour = null, bool allDay = false,
+        AlarmDefaults? defaults = null)
     {
-        var start = date.ToDateTime(new TimeOnly(Math.Clamp(hour ?? DefaultStartHour, 0, 23), 0));
+        var start = hour is { } h
+            ? date.ToDateTime(new TimeOnly(Math.Clamp(h, 0, 23), 0))
+            : DefaultStart(date, now);
+        var end = start + DefaultDuration;
+        if (allDay)
+        {
+            start = end = date.ToDateTime(TimeOnly.MinValue);
+        }
+
         return new EventDraft
         {
+            SelectedDate = date,
+            InitialStart = start,
             SourceId = sourceId,
             IsAllDay = allDay,
-            Start = allDay ? date.ToDateTime(TimeOnly.MinValue) : start,
-            End = allDay ? date.ToDateTime(TimeOnly.MinValue) : start + DefaultDuration,
+            Start = start,
+            End = end,
+            TimedAlarms = defaults?.Timed ?? Array.Empty<EventAlarm>(),
+            AllDayAlarms = defaults?.AllDay ?? Array.Empty<EventAlarm>(),
         };
     }
 
+    /// <summary>
+    /// 時刻の指定が無い新規予定の開始。現在時刻より後の最初の正時（14:10 でも 14:00 ちょうどでも 15:00）にする。
+    ///
+    /// 今日の 23 時台は翌日の 0:00 になる。今日以外の日は時刻だけを合わせ、選んだ日は動かさない
+    /// （23 時台なら、その日の 0:00）。
+    /// </summary>
+    public static DateTime DefaultStart(DateOnly date, DateTime now)
+    {
+        var next = now.Date.AddHours(now.Hour + 1);
+        return date == DateOnly.FromDateTime(now) ? next : date.ToDateTime(TimeOnly.FromDateTime(next));
+    }
+
+    /// <summary>
+    /// 時間指定の入力を終日へ切り替えたときの日付を決める。普段は開始と終了の日をそのまま使う。
+    ///
+    /// 新規予定で長さが既定のままなら、開始日 1 日だけにする（23:00〜翌 0:00 を 2 日間にしない）。
+    /// 開始を一度も変えていなければ、選んでいた日にする（23 時台の既定は翌日の 0:00 なので、そのままでは翌日になる）。
+    /// 終日を外してから入力を変えていなければ、外す前の終日の日付へ戻す。
+    /// </summary>
+    public AllDaySwitch SwitchToAllDay(DateTime start, DateTime end)
+    {
+        if (_lastAllDay is { } previous && previous.Start == start && previous.End == end)
+        {
+            return new AllDaySwitch(start, end, previous.First, previous.Last);
+        }
+
+        var first = DateOnly.FromDateTime(start);
+        var last = DateOnly.FromDateTime(end);
+        if (IsNew && end - start == DefaultDuration)
+        {
+            first = start == InitialStart && !_startChanged ? SelectedDate : first;
+            last = first;
+        }
+
+        return new AllDaySwitch(start, end, first, last);
+    }
+
+    /// <summary>終日を外したときの時間指定の入力を決める。終日の間に変えた日付は、次に終日へ切り替えるときのために覚える。</summary>
+    public (DateTime Start, DateTime End) SwitchToTimed(AllDaySwitch change, DateOnly first, DateOnly last)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+
+        var (start, end) = change.Restore(first, last);
+        _startChanged |= first != change.First;
+        _lastAllDay = (first, last, start, end);
+        return (start, end);
+    }
+
+    /// <summary>時間指定の開始か終了が入力で変わったことを伝える。以後の <see cref="SwitchToAllDay"/> は、変えた日付を優先する。</summary>
+    public void NoteTimedInput(DateTime start, DateTime end)
+    {
+        _startChanged |= start != InitialStart;
+        if (_lastAllDay is { } previous && (previous.Start != start || previous.End != end))
+        {
+            _lastAllDay = null;
+        }
+    }
+
     /// <summary>既存の予定を編集用に読み込む。日時はローカル時刻へ変換する。</summary>
-    public static EventDraft FromEvent(CalendarEvent e, TimeZoneResolver timeZones)
+    /// <param name="alarms">
+    /// その予定に実際に効いている通知（<see cref="AlarmPlanner.Effective"/>）。省くと予定に付いている通知。
+    /// 画面には、鳴るとおりの内容を出す。
+    /// </param>
+    /// <param name="defaults">終日と時間指定を切り替えたときに入れる通知。通知の無い予定には入れない。</param>
+    public static EventDraft FromEvent(
+        CalendarEvent e, TimeZoneResolver timeZones, IReadOnlyList<EventAlarm>? alarms = null, AlarmDefaults? defaults = null)
     {
         ArgumentNullException.ThrowIfNull(e);
         ArgumentNullException.ThrowIfNull(timeZones);
@@ -73,9 +173,14 @@ public sealed class EventDraft
             end = timeZones.ToLocal(e.End).DateTime;
         }
 
+        var current = alarms ?? e.Alarms;
+        var other = current.Count > 0 ? defaults ?? AlarmDefaults.None : AlarmDefaults.None;
         return new EventDraft
         {
             Original = e,
+            LoadedAlarms = current,
+            TimedAlarms = e.IsAllDay ? other.Timed : current,
+            AllDayAlarms = e.IsAllDay ? current : other.AllDay,
             SourceId = e.SourceId,
             Summary = e.Summary,
             Location = e.Location,
@@ -104,8 +209,19 @@ public sealed class EventDraft
             return "終了は開始より後にしてください。";
         }
 
+        // 取り込んだ予定には上限より多く付いていることがある。変えていなければそのまま保つ。
+        var limit = IsAllDay ? AlarmPlanner.MaxAllDay : AlarmPlanner.MaxTimed;
+        if (AlarmsChanged && Alarms.Count > limit)
+        {
+            return $"通知は{(IsAllDay ? "終日の予定" : "時間を指定した予定")}では {limit} つまでです。";
+        }
+
         return null;
     }
+
+    /// <summary>通知を変えたか。新規、または終日と時間指定を切り替えたときも変えたものとして扱う。</summary>
+    private bool AlarmsChanged =>
+        Original is not { } o || o.IsAllDay != IsAllDay || !Alarms.SequenceEqual(LoadedAlarms);
 
     /// <summary>
     /// 保存する予定へ変換する。
@@ -156,6 +272,8 @@ public sealed class EventDraft
                 End = end,
                 DtStamp = now,
                 LastModified = now,
+                Alarms = Alarms.Distinct().ToArray(),
+                AlarmsEdited = true,
                 SourceId = SourceId,
             };
         }
@@ -178,6 +296,9 @@ public sealed class EventDraft
             Status = original.Status,
             Organizer = original.Organizer,
             Attendees = original.Attendees,
+            // 通知を変えていなければ、取り込んだままの扱い（カレンダーごとの設定に従う）を保つ。
+            Alarms = AlarmsChanged ? Alarms.Distinct().ToArray() : original.Alarms,
+            AlarmsEdited = AlarmsChanged || original.AlarmsEdited,
             SourceId = SourceId,
         };
     }
@@ -213,5 +334,25 @@ public sealed class EventDraft
             default:
                 return CalDateTime.FromFloating(local);
         }
+    }
+}
+
+/// <summary>終日へ切り替える前の時間指定の入力と、切り替えたときの日付（<paramref name="Last"/> はその日を含む）。</summary>
+public sealed record AllDaySwitch(DateTime TimedStart, DateTime TimedEnd, DateOnly First, DateOnly Last)
+{
+    /// <summary>
+    /// 終日を外したときの時間指定の入力。日付を変えていなければ切り替える前へ戻す。
+    /// 変えていれば、その日付に元の時刻を付ける（終了が開始より前になるときは、元の長さを保つ）。
+    /// </summary>
+    public (DateTime Start, DateTime End) Restore(DateOnly first, DateOnly last)
+    {
+        if (first == First && last == Last)
+        {
+            return (TimedStart, TimedEnd);
+        }
+
+        var start = first.ToDateTime(TimeOnly.FromDateTime(TimedStart));
+        var end = last.ToDateTime(TimeOnly.FromDateTime(TimedEnd));
+        return (start, end < start && first <= last ? start + (TimedEnd - TimedStart) : end);
     }
 }

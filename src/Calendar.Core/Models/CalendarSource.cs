@@ -63,6 +63,12 @@ public sealed class CalendarSource
 
     public bool IsHolidayCalendar { get; set; }
 
+    /// <summary>取り込んだ予定に付いている通知を鳴らすか。</summary>
+    public bool RingImportedAlarms { get; set; } = true;
+
+    /// <summary>取り込んだ予定に通知が無いとき、既定の通知を当てるか。</summary>
+    public bool ApplyDefaultAlarms { get; set; }
+
     /// <summary>購読設定を持つか。</summary>
     public bool HasSubscription => !string.IsNullOrWhiteSpace(WatchPath);
 

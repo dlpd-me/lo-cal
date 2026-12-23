@@ -56,6 +56,15 @@ public partial class App : Application
     /// </summary>
     internal static void ApplyColorPreset(ColorPreset preset)
     {
+        // 前のプリセットの色を外してから入れ直す。外さないと、Windows 標準へ戻しても前の色が残る。
+        if (_presetOverrides is not null)
+        {
+            Current.Resources.MergedDictionaries.Remove(_presetOverrides);
+            _presetOverrides = null;
+        }
+
+        ApplyPlaceholderColor(preset);
+
         // 既定（Windows 標準）は WinUI の色をそのまま使う。
         if (preset.Background is null && preset.Accent is null)
         {
@@ -177,9 +186,37 @@ public partial class App : Application
         }
 
         // 後から結合した辞書が優先される。
+        _presetOverrides = overrides;
         Current.Resources.MergedDictionaries.Add(overrides);
     }
 
+    /// <summary>
+    /// 入力欄のプレースホルダーを本文よりはっきり薄くする。色は Core の <see cref="PlaceholderColors"/> で決める。
+    /// ボタンと違い、<c>TextControlPlaceholderForeground</c> などのキーを上書きしても TextBox のテンプレートには届かないため、
+    /// App.xaml の TextBox の暗黙スタイルを、プリセットの色を持つものに差し替える。
+    /// Windows 標準（色を持たないプリセット）は App.xaml のスタイルのまま使う。
+    /// </summary>
+    private static void ApplyPlaceholderColor(ColorPreset preset)
+    {
+        // App.xaml で決めたスタイル。プリセットから Windows 標準へ戻すときに使う。
+        _standardTextBoxStyle ??= (Style)Current.Resources[typeof(TextBox)];
+
+        if (PlaceholderColors.Resolve(preset) is not { } hex)
+        {
+            Current.Resources[typeof(TextBox)] = _standardTextBoxStyle;
+            return;
+        }
+
+        var style = new Style(typeof(TextBox)) { BasedOn = (Style)Current.Resources["DefaultTextBoxStyle"] };
+        style.Setters.Add(new Setter(
+            TextBox.PlaceholderForegroundProperty, new SolidColorBrush(MainWindow.ParseColor(hex))));
+        Current.Resources[typeof(TextBox)] = style;
+    }
+
+    /// <summary>今のプリセットの色を入れた辞書。切り替えるときに外せるよう 1 つだけ持つ。</summary>
+    private static ResourceDictionary? _presetOverrides;
+
+    private static Style? _standardTextBoxStyle;
     /// <summary>同じ色のブラシを複数のキーへ登録する。</summary>
     private static void SetBrush(ResourceDictionary target, Color color, params string[] keys)
     {
@@ -224,6 +261,9 @@ public partial class App : Application
         ApplyColorPreset(Calendar.ColorPreset);
 
         ApplyTraySetting(Calendar.ResideInTray);
+
+        _notifier = new AlarmNotifier(Calendar, OpenFromNotification);
+        _notifier.Register("Calendar", Path.Combine(AppContext.BaseDirectory, "Assets", Calendar.AppIcon.FileName));
         ShowMainWindow();
 
         // 2 つ目の起動は Program.Main で止め、ここ（起動中のプロセス）へメインウィンドウの前面表示を頼む。
@@ -239,6 +279,7 @@ public partial class App : Application
 
     private TrayIcon? _tray;
     private MiniCalendarWindow? _mini;
+    private AlarmNotifier? _notifier;
     private Task? _started;
 
     /// <summary>ミニカレンダーがフォーカスを失って閉じた時刻。アイコンのクリックで閉じた直後に開き直さないため。</summary>
@@ -250,7 +291,29 @@ public partial class App : Application
     /// 購読の監視と初回読み込みを 1 度だけ行う。常駐中はメインウィンドウを閉じて開き直すため、
     /// ウィンドウごとに始めると購読を張り直してしまう。
     /// </summary>
-    internal static Task EnsureStartedAsync() => Instance._started ??= Calendar.StartAsync();
+    internal static Task EnsureStartedAsync() => Instance._started ??= Instance.StartCalendarAsync();
+
+    private async Task StartCalendarAsync()
+    {
+        try
+        {
+            await Calendar.StartAsync();
+        }
+        finally
+        {
+            _notifier?.Start();
+        }
+    }
+
+    /// <summary>通知のクリック。メインウィンドウを前面に出し、その予定の日を選ぶ。</summary>
+    private void OpenFromNotification(DateOnly? date)
+    {
+        ShowMainWindow(bringToFront: true);
+        if (date is { } d)
+        {
+            (_window as MainWindow)?.GoToDate(d);
+        }
+    }
 
     /// <summary>
     /// 通知領域への常駐を切り替える。常駐中はメインウィンドウを閉じてもアプリを終了しない
@@ -362,6 +425,8 @@ public partial class App : Application
 
         _tray?.Dispose();
         _tray = null;
+        _notifier?.Dispose();
+        _notifier = null;
         Calendar.Dispose();
         Exit();
     }

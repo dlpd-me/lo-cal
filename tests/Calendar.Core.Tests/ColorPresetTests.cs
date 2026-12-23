@@ -49,9 +49,29 @@ public class ColorPresetTests
             new[]
             {
                 "windows", "github-light", "github-dark", "vscode-light", "vscode-dark",
-                "tokyonight-light", "tokyonight-dark", "dracula",
+                "tokyonight-light", "tokyonight-dark", "dracula", "lo-cal-light", "lo-cal-dark",
             },
             ids);
+    }
+
+    [Theory]
+    [InlineData("lo-cal-light")]
+    [InlineData("lo-cal-dark")]
+    public void Lo_Cal_のテーマは文字と曜日の色が背景に対して読める(string id)
+    {
+        var preset = ColorPresets.Resolve(id);
+
+        // 本文は WCAG AA（4.5:1）、補足の文字・曜日・アクセントは大きな文字の基準（3:1）を満たす。
+        Assert.True(ColorMath.ContrastRatio(preset.TextPrimary!, preset.Background!) >= 4.5);
+        Assert.True(ColorMath.ContrastRatio(preset.TextSecondary!, preset.Background!) >= 4.5);
+        foreach (var hex in new[] { preset.Saturday, preset.Sunday, preset.Accent! })
+        {
+            Assert.True(ColorMath.ContrastRatio(hex, preset.Background!) >= 3, $"{id}: {hex}");
+        }
+
+        // 日曜・祝日はアクセント（今日の印など）と別の色にする。
+        Assert.NotEqual(preset.Accent, preset.Sunday);
+        Assert.Equal(preset.Palette.Count, preset.Palette.Select(c => c.Hex).Distinct().Count());
     }
 
     [Fact]

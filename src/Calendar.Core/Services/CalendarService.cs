@@ -231,6 +231,95 @@ public sealed class CalendarService : IDisposable
         }
     }
 
+    /// <summary>予定の通知を出すか。</summary>
+    public bool NotificationsEnabled
+    {
+        get => _settings.NotificationsEnabled;
+        set
+        {
+            if (_settings.NotificationsEnabled == value)
+            {
+                return;
+            }
+
+            _settings.NotificationsEnabled = value;
+
+            // オフの間に過ぎた通知を、オンに戻した後の起動で鳴らさない。
+            _settings.LastAlarmCheckUtc = DateTime.UtcNow;
+            SaveSettings();
+            Changed?.Invoke(this, new ChangeSet { SourceId = string.Empty });
+        }
+    }
+
+    /// <summary>既定の通知。新規の予定の初期値と、取り込んだ予定への適用（カレンダーごとの設定）に使う。</summary>
+    public AlarmDefaults AlarmDefaults
+    {
+        get => new(
+            _settings.DefaultTimedAlarmMinutes.Distinct().Take(AlarmPlanner.MaxTimed).Select(EventAlarm.Before).ToArray(),
+            _settings.DefaultAllDayAlarmMinutes is { } m
+                ? new[] { new EventAlarm(TimeSpan.FromMinutes(m)) }
+                : Array.Empty<EventAlarm>());
+        set
+        {
+            _settings.DefaultTimedAlarmMinutes = value.Timed
+                .Select(a => (int)-a.Offset.TotalMinutes).Distinct().Take(AlarmPlanner.MaxTimed).ToList();
+            _settings.DefaultAllDayAlarmMinutes = value.AllDay.Count > 0 ? (int)value.AllDay[0].Offset.TotalMinutes : null;
+            SaveSettings();
+            Changed?.Invoke(this, new ChangeSet { SourceId = string.Empty });
+        }
+    }
+
+    /// <summary>通知を最後に確かめた時刻。</summary>
+    public DateTimeOffset? LastAlarmCheck
+    {
+        get => _settings.LastAlarmCheckUtc is { } t ? new DateTimeOffset(DateTime.SpecifyKind(t, DateTimeKind.Utc)) : null;
+        set
+        {
+            _settings.LastAlarmCheckUtc = value?.UtcDateTime;
+            SaveSettings();
+        }
+    }
+
+    /// <summary>この通知をもう出したか。</summary>
+    public bool IsAlarmDelivered(AlarmNotice notice)
+    {
+        var key = notice.Key;
+        return _settings.DeliveredAlarms.Any(d => d.Key == key);
+    }
+
+    /// <summary>出した通知と確かめた時刻を記録する。<paramref name="keepAfter"/> より前の記録は捨てる。</summary>
+    public void RecordDeliveredAlarms(IEnumerable<AlarmNotice> notices, DateTimeOffset checkedAt, DateTimeOffset keepAfter)
+    {
+        _settings.DeliveredAlarms.RemoveAll(d => d.FireAtUtc < keepAfter.UtcDateTime);
+        _settings.DeliveredAlarms.AddRange(
+            notices.Select(n => new DeliveredAlarm { Key = n.Key, FireAtUtc = n.FireAt.UtcDateTime }));
+        LastAlarmCheck = checkedAt;
+    }
+
+    /// <summary>取り込んだ予定の通知の扱いを、カレンダーごとに変える。</summary>
+    public void SetAlarmOptions(string sourceId, bool ringImported, bool applyDefault)
+    {
+        var source = FindSource(sourceId);
+        if (source is null || (source.RingImportedAlarms == ringImported && source.ApplyDefaultAlarms == applyDefault))
+        {
+            return;
+        }
+
+        source.RingImportedAlarms = ringImported;
+        source.ApplyDefaultAlarms = applyDefault;
+        SaveSettings();
+        Changed?.Invoke(this, new ChangeSet { SourceId = sourceId });
+    }
+
+    /// <summary>
+    /// 予定に実際に効く通知（<see cref="AlarmPlanner.Effective"/>）。
+    /// 全体のオン・オフ（<see cref="NotificationsEnabled"/>）は見ない。
+    /// </summary>
+    public IReadOnlyList<EventAlarm> EffectiveAlarms(CalendarEvent e) =>
+        FindSource(e.SourceId) is { } source
+            ? AlarmPlanner.Effective(e, source, AlarmDefaults)
+            : Array.Empty<EventAlarm>();
+
     public IReadOnlyList<KeywordColorRule> KeywordColors => _settings.KeywordColors;
 
     public IReadOnlyList<CategoryColorRule> CategoryColors => _settings.CategoryColors;
@@ -494,7 +583,7 @@ public sealed class CalendarService : IDisposable
             .Summary;
     }
 
-    /// <summary>カレンダーの全予定を読み出す（設定画面の確認用）。</summary>
+    /// <summary>カレンダーの全予定（繰り返しは親の予定 1 件）を開始順に読み出す。画面では使わず、テストで取り込みの結果を確かめるのに使う。</summary>
     public IReadOnlyList<CalendarEvent> GetEvents(string sourceId)
     {
         var snapshot = Store.GetSnapshot(sourceId);

@@ -80,24 +80,6 @@ public sealed class CalendarRow
     }
 }
 
-/// <summary>設定画面の予定行（確認用）。</summary>
-public sealed class EventRow
-{
-    public required CalendarEvent Event { get; init; }
-
-    public string Uid => Event.Uid;
-
-    public string Summary => string.IsNullOrWhiteSpace(Event.Summary) ? "(タイトルなし)" : Event.Summary;
-
-    public string Location => Event.Location;
-
-    public string Categories => string.Join(", ", Event.Categories);
-
-    public string WhenText => Event.IsAllDay
-        ? $"{Event.Start.Value:yyyy/MM/dd} 終日"
-        : $"{Event.Start.Value:yyyy/MM/dd HH:mm}";
-}
-
 /// <summary>
 /// 色を選ぶ編集行の共通部分。パレットからの選択に加えて、
 /// カラーピッカーで指定した任意の色も候補の先頭に持てるようにする。
@@ -237,7 +219,6 @@ public sealed partial class SettingsWindow : Window
     private readonly CalendarService _service;
     private readonly MainWindow _owner;
     private readonly ObservableCollection<CalendarRow> _calendars = new();
-    private readonly ObservableCollection<EventRow> _events = new();
     private readonly ObservableCollection<KeywordRuleRow> _keywordRules = new();
     private readonly ObservableCollection<CategoryRuleRow> _categoryRules = new();
 
@@ -257,7 +238,6 @@ public sealed partial class SettingsWindow : Window
         Title = "設定 — Calendar";
 
         CalendarListView.ItemsSource = _calendars;
-        EventListView.ItemsSource = _events;
         KeywordListView.ItemsSource = _keywordRules;
         CategoryListView.ItemsSource = _categoryRules;
         ColorBox.ItemsSource = _calendarColorOptions;
@@ -275,6 +255,7 @@ public sealed partial class SettingsWindow : Window
         _suppressThemeChange = false;
 
         InitializeAppearance();
+        InitializeNotifications();
         ReloadCalendars();
         ReloadColorRules();
         UpdateDetailState();
@@ -354,21 +335,6 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private void ReloadEvents()
-    {
-        _events.Clear();
-        var source = SelectedSource;
-        if (source is null)
-        {
-            return;
-        }
-
-        foreach (var e in _service.GetEvents(source.Id))
-        {
-            _events.Add(new EventRow { Event = e });
-        }
-    }
-
     private void ReloadColorRules()
     {
         _keywordRules.Clear();
@@ -394,10 +360,15 @@ public sealed partial class SettingsWindow : Window
         WatchPathBox.IsEnabled = enabled;
         IncrementalRadio.IsEnabled = enabled;
         SyncRadio.IsEnabled = enabled;
+        PeriodSyncRadio.IsEnabled = enabled;
         ApplyDetailButton.IsEnabled = enabled;
         ImportIcsButton.IsEnabled = enabled;
         ImportCsvButton.IsEnabled = enabled;
         ImportNowButton.IsEnabled = source is { HasSubscription: true };
+        RingImportedCheck.IsEnabled = enabled;
+        ApplyDefaultAlarmCheck.IsEnabled = enabled;
+        RingImportedCheck.IsChecked = source is { RingImportedAlarms: true };
+        ApplyDefaultAlarmCheck.IsChecked = source is { ApplyDefaultAlarms: true };
 
         DetailHeader.Text = source is null ? "カレンダーの設定" : $"カレンダーの設定 — {source.Name}";
         NameBox.Text = source?.Name ?? string.Empty;
@@ -405,17 +376,10 @@ public sealed partial class SettingsWindow : Window
         WatchPathBox.Text = source?.WatchPath ?? string.Empty;
         IncrementalRadio.IsChecked = source is null || source.UpdateMode == CalendarUpdateMode.Incremental;
         SyncRadio.IsChecked = source is { UpdateMode: CalendarUpdateMode.Sync };
-
-        EventTargetText.Text = source is null
-            ? "カレンダーを選択してください"
-            : $"{source.Name}（{_events.Count} 件）";
+        PeriodSyncRadio.IsChecked = source is { UpdateMode: CalendarUpdateMode.PeriodSync };
     }
 
-    private void OnCalendarSelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        ReloadEvents();
-        UpdateDetailState();
-    }
+    private void OnCalendarSelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateDetailState();
 
     /// <summary>色の候補を作り直す。パレットに無い色は「任意の色」として先頭に足す。</summary>
     private void SetCalendarColorOptions(string? currentHex)
@@ -528,6 +492,7 @@ public sealed partial class SettingsWindow : Window
         var dialog = new ContentDialog
         {
             XamlRoot = RootGrid.XamlRoot,
+            RequestedTheme = RootGrid.ActualTheme, // 入力欄の色を画面の明暗に合わせる
             Title = holiday ? "祝日カレンダーを作成" : "カレンダーを作成",
             Content = input,
             PrimaryButtonText = "作成",
@@ -572,7 +537,6 @@ public sealed partial class SettingsWindow : Window
 
         _service.RemoveSource(source.Id);
         ReloadCalendars();
-        ReloadEvents();
         UpdateDetailState();
         _owner.RefreshFromSettings();
     }
@@ -611,13 +575,17 @@ public sealed partial class SettingsWindow : Window
                 _service.SetColor(source.Id, color.Hex);
             }
 
+            _service.SetAlarmOptions(
+                source.Id, RingImportedCheck.IsChecked == true, ApplyDefaultAlarmCheck.IsChecked == true);
+
+            // どれも選ばれていなければ、今の方式を変えない（黙って増分更新にしない）。
             var mode = SyncRadio.IsChecked == true ? CalendarUpdateMode.Sync
                 : PeriodSyncRadio.IsChecked == true ? CalendarUpdateMode.PeriodSync
-                : CalendarUpdateMode.Incremental;
+                : IncrementalRadio.IsChecked == true ? CalendarUpdateMode.Incremental
+                : source.UpdateMode;
             await _service.SetSubscriptionAsync(source.Id, WatchPathBox.Text.Trim(), mode);
 
             ReloadCalendars();
-            ReloadEvents();
             UpdateDetailState();
             Notify("設定を適用しました。");
             _owner.RefreshFromSettings();
@@ -637,7 +605,6 @@ public sealed partial class SettingsWindow : Window
         }
 
         var count = await _service.ImportFromSubscriptionAsync(source.Id);
-        ReloadEvents();
         UpdateDetailState();
         Notify($"購読ファイルから {count} 件を読み込みました。");
         _owner.RefreshFromSettings();
@@ -660,7 +627,6 @@ public sealed partial class SettingsWindow : Window
         try
         {
             var count = await _service.ImportIcsAsync(source.Id, path);
-            ReloadEvents();
             UpdateDetailState();
             Notify($"{count} 件を取り込みました（UID 重複は上書き更新）。");
             _owner.RefreshFromSettings();
@@ -689,7 +655,6 @@ public sealed partial class SettingsWindow : Window
         {
             var count = await _service.ImportHolidayCsvAsync(source.Id, path);
             ReloadCalendars();
-            ReloadEvents();
             UpdateDetailState();
             Notify($"祝日 {count} 件を取り込みました。");
             _owner.RefreshFromSettings();
@@ -860,12 +825,17 @@ public sealed partial class SettingsWindow : Window
             var file = System.IO.Path.Combine(assets, option.FileName);
             if (File.Exists(file))
             {
-                label.Children.Add(new Image
+                var image = new Image { Width = IconSampleSize, Height = IconSampleSize };
+                image.Loaded += (_, _) =>
                 {
-                    Source = new BitmapImage(new Uri(file)) { DecodePixelWidth = 32 },
-                    Width = 32,
-                    Height = 32,
-                });
+                    // Loaded はタブの再表示などで何度も来るので、読み込みと倍率の監視は 1 度だけ始める。
+                    if (image.Tag is null)
+                    {
+                        image.Tag = file;
+                        LoadIconSample(image, file);
+                    }
+                };
+                label.Children.Add(image);
             }
 
             label.Children.Add(new TextBlock { Text = option.Name, VerticalAlignment = VerticalAlignment.Center });
@@ -874,6 +844,76 @@ public sealed partial class SettingsWindow : Window
 
         AppIconSelector.SelectedIndex = Math.Max(
             0, AppIcons.All.ToList().FindIndex(o => o.Id == _service.AppIconId));
+    }
+
+    /// <summary>アイコンの見本の大きさ（論理ピクセル）。</summary>
+    private const double IconSampleSize = 32;
+
+    /// <summary>
+    /// アイコンの見本を、表示倍率に合ったフレームで読み込む。<c>BitmapImage</c> に .ico をそのまま渡すと
+    /// 先頭の 256px のフレームを縮めて描き、小さいサイズ用に描き分けたフレームが使われずに滲む。
+    /// そこで表示する物理ピクセルの大きさのフレーム（PNG）を <see cref="IcoFrames"/> で選んで渡す。
+    /// 別の倍率のモニターへ移ったときは選び直す。
+    /// </summary>
+    private static void LoadIconSample(Image image, string file)
+    {
+        if (image.XamlRoot is not { } root)
+        {
+            return;
+        }
+
+        var loaded = -1;
+        var generation = 0;
+        async void Reload()
+        {
+            var pixels = IcoFrames.PhysicalSize(IconSampleSize, root.RasterizationScale);
+            if (pixels == loaded)
+            {
+                return;
+            }
+
+            loaded = pixels;
+
+            // 読み込みの途中で倍率が変わると、古い倍率の読み込みが後から終わることがある。最新のものだけを出す。
+            var current = ++generation;
+            try
+            {
+                var bytes = await File.ReadAllBytesAsync(file);
+                if (current != generation)
+                {
+                    return;
+                }
+
+                if (IcoFrames.Select(IcoFrames.Read(bytes), pixels) is not { } frame)
+                {
+                    image.Source = new BitmapImage(new Uri(file));
+                    return;
+                }
+
+                using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+                using (var writer = new Windows.Storage.Streams.DataWriter(stream))
+                {
+                    writer.WriteBytes(bytes.AsSpan(frame.Offset, frame.Length).ToArray());
+                    await writer.StoreAsync();
+                    writer.DetachStream();
+                }
+
+                stream.Seek(0);
+                var bitmap = new BitmapImage();
+                await bitmap.SetSourceAsync(stream);
+                if (current == generation)
+                {
+                    image.Source = bitmap;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 見本が出ないだけなので、設定画面は続けて使えるようにする。
+            }
+        }
+
+        root.Changed += (_, _) => Reload();
+        Reload();
     }
 
     private void OnAppIconChanged(object sender, SelectionChangedEventArgs e)
@@ -901,6 +941,38 @@ public sealed partial class SettingsWindow : Window
         MainWindow.ApplyWindowIcon(_owner.AppWindow);
         Notify($"アプリのアイコンを「{option.Name}」にしました。ピン留めはアイコンごとに別になります。ピン留めしている場合は、このアイコンで付け直してください。");
     }
+
+    // ------------------------------------------------------------------ 通知
+
+    private TimedAlarmInput? _defaultTimedAlarms;
+    private AllDayAlarmInput? _defaultAllDayAlarms;
+
+    private void InitializeNotifications()
+    {
+        NotificationCheck.IsChecked = _service.NotificationsEnabled;
+
+        var defaults = _service.AlarmDefaults;
+        _defaultTimedAlarms = new TimedAlarmInput(defaults.Timed);
+        _defaultAllDayAlarms = new AllDayAlarmInput(defaults.AllDay);
+        _defaultTimedAlarms.Changed += OnDefaultAlarmsChanged;
+        _defaultAllDayAlarms.Changed += OnDefaultAlarmsChanged;
+        DefaultTimedAlarmHost.Child = _defaultTimedAlarms.Panel;
+        DefaultAllDayAlarmHost.Child = _defaultAllDayAlarms.Panel;
+    }
+
+    private void OnNotificationToggled(object sender, RoutedEventArgs e)
+    {
+        _service.NotificationsEnabled = NotificationCheck.IsChecked == true;
+        Notify(_service.NotificationsEnabled ? "予定の通知を出します。" : "予定の通知をやめました。");
+    }
+
+    private void OnDefaultAlarmsChanged()
+    {
+        _service.AlarmDefaults = new AlarmDefaults(_defaultTimedAlarms!.Read(), _defaultAllDayAlarms!.Read());
+        Notify("既定の通知を変更しました。このアプリで追加済みの予定の通知は変わりません。");
+    }
+
+    // ------------------------------------------------------------ 表示の切り替え
 
     private void OnStatusBarToggled(object sender, RoutedEventArgs e)
     {

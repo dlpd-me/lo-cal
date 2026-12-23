@@ -8,6 +8,30 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
+            <!-- 値は Calendar.Core の PlaceholderColors.WindowsLight / WindowsDark と揃える（テストで確かめる）。 -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="AppPlaceholderBrush" Color="#8F000000" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="AppPlaceholderBrush" Color="#99FFFFFF" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="AppPlaceholderBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
+            <!--
+                入力欄のプレースホルダーを本文よりはっきり薄くする。既定の TextFillColorSecondaryBrush は
+                本文に近く、入力済みに見えるため、一段薄い AppPlaceholderBrush にする（Windows 標準のテーマ）。
+                TextFillColorTertiaryBrush では、ライトの白い入力欄で 3.3:1 と読みにくい。
+                TextControlPlaceholderForeground などのキーを上書きしてもテンプレートには届かないので、
+                全 TextBox の PlaceholderForeground をスタイルで指定する（フォーカス中もこの色が使われる）。
+                カラーテーマのプリセットでは App.ApplyPlaceholderColor がこのスタイルを差し替える。
+            -->
+            <Style TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
+                <Setter Property="PlaceholderForeground" Value="{ThemeResource AppPlaceholderBrush}" />
+            </Style>
             <!-- 日時・場所は 8pt（96dpi 換算で 10.67px）。要求どおりの小さめ表示。 -->
             <x:Double x:Key="SmallFontSize">10.67</x:Double>
         </ResourceDictionary>

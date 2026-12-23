@@ -78,6 +78,7 @@
   .item:hover{background:var(--accent-bg)}
   .item.sel{background:var(--accent-bg);border-color:var(--accent)}
   .item .when{font-size:8pt;color:var(--text-2)}       /* 1段目: 日時 8pt */
+  .item .bell{float:right;font-family:"Segoe Fluent Icons","Segoe MDL2 Assets"}   /* 通知が効いている予定 */
   .item .sum{font-size:14px;margin:1px 0}              /* 2段目: タイトル */
   .item .loc{font-size:8pt;color:var(--text-2)}        /* 3段目: 場所 8pt */
   .b-work{border-left-color:#0067c0} .b-priv{border-left-color:#0f7b0f} .b-hol{border-left-color:#c42b1c}
@@ -114,6 +115,8 @@
   .dlg h3{grid-column:1/-1;margin:0 0 4px}
   .dlg input,.dlg select,.dlg textarea{font:inherit;color:inherit;background:var(--layer-alt);
     border:1px solid var(--stroke-strong);border-radius:4px;padding:4px 6px}
+  /* プレースホルダーは面に本文の色を混ぜた薄い色（実装は Calendar.Core の PlaceholderColors） */
+  input::placeholder,textarea::placeholder{color:color-mix(in srgb,var(--text) 45%,var(--layer-alt));opacity:1}
   .dlg .wide{grid-column:2/-1}
   .dlg .hint{grid-column:1/-1;font-size:12px;color:var(--text-3)}
   .dlg .actions{grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
@@ -168,6 +171,8 @@
       <option value="tokyonight-light">Tokyo Night ライト</option>
       <option value="tokyonight-dark">Tokyo Night ダーク</option>
       <option value="dracula">Dracula</option>
+      <option value="lo-cal-light">Lo-Cal ライト</option>
+      <option value="lo-cal-dark">Lo-Cal ダーク</option>
     </select>
     <div class="seg" id="theme">
       <button onclick="setTheme('light',this)" class="on">ライト</button>
@@ -213,6 +218,7 @@
       <div class="on" data-page="pg-cal" onclick="showPage(this)">カレンダー</div>
       <div data-page="pg-color" onclick="showPage(this)">色分け</div>
       <div data-page="pg-look" onclick="showPage(this)">外観</div>
+      <div data-page="pg-alarm" onclick="showPage(this)">通知</div>
       <div data-page="pg-start" onclick="showPage(this)">起動と常駐</div>
     </div>
     <div>
@@ -254,22 +260,16 @@
           <label><input type="radio" name="mode"> 期間内同期</label>
         </div>
         <div class="hint">増分更新は UID キーで追加・更新のみを行い、削除は反映しません（差分ファイル運用向け）。同期は購読ファイルの内容で全置換します。期間内同期は購読ファイルにある予定の始期〜終期の期間内だけを同期し、期間外の予定は残します。</div>
+        <h4 style="margin-top:12px">取り込んだ予定の通知</h4>
+        <div><label><input type="checkbox" checked> 予定に付いている通知を鳴らす</label></div>
+        <div><label><input type="checkbox"> 通知が付いていない予定に、既定の通知を使う</label></div>
+        <div class="hint">購読やインポートで取り込んだ予定が対象です。このアプリで通知を決めた予定は、決めたとおりに鳴ります。既定の通知は「通知」のページで設定します。</div>
         <div class="row" style="margin-top:10px">
           <button>変更を適用</button><button>今すぐ取り込む</button>
         </div>
         <div class="row" style="margin-top:8px">
           <button>ICS からインポート…</button><button>CSV から祝日をインポート…</button>
         </div>
-      </div>
-
-      <div class="card">
-        <h4>予定（確認） — 仕事用</h4>
-        <table>
-          <tr><th style="width:150px">日時</th><th>件名</th><th style="width:160px">場所</th><th style="width:120px">カテゴリ</th></tr>
-          <tr><td>2026/09/10 10:00</td><td>定例会議</td><td>第1会議室</td><td>仕事, 定例</td></tr>
-          <tr><td>2026/09/10 14:00</td><td>設計レビュー</td><td>オンライン</td><td>仕事</td></tr>
-        </table>
-        <div class="hint">確認専用です。予定の削除はカレンダー画面の右クリックメニューから、入れ替えはカレンダーを作り直して再インポートします。</div>
       </div>
     </div>
 
@@ -310,6 +310,8 @@
             <option value="tokyonight-light">Tokyo Night ライト</option>
             <option value="tokyonight-dark">Tokyo Night ダーク</option>
             <option value="dracula">Dracula</option>
+            <option value="lo-cal-light">Lo-Cal ライト</option>
+            <option value="lo-cal-dark">Lo-Cal ダーク</option>
           </select>
           <span class="swatch" style="background:#0969da"></span>
           <span class="swatch" style="background:#1a7f37"></span>
@@ -355,6 +357,24 @@
         </div>
         <div class="hint">未インストールのフォントを選んだ場合は、Windows が近いフォントで表示します。
           ボタンなど一部の表示は次回起動時に切り替わります。</div>
+      </div>
+    </div>
+
+    <div class="page" id="pg-alarm">
+      <h2>通知</h2>
+      <div class="card">
+        <label><input type="checkbox" checked> 予定の通知を出す</label>
+        <div class="hint">予定に設定した時刻に、Windows の通知を出します。表示をオフにしたカレンダーの予定は通知しません。通知はアプリの起動中に出るので、いつも受け取るには「起動と常駐」で通知領域に常駐させてください。止まっている間に過ぎた通知は、次に起動したとき、まだ終わっていない予定の分だけ出します。</div>
+        <h4 style="margin-top:14px">既定の通知</h4>
+        <div class="row">
+          <span style="width:140px">時間を指定した予定</span>
+          <select><option>15 分前</option></select><select><option>なし</option></select>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <span style="width:140px">終日の予定</span>
+          <select><option>なし</option><option>当日</option><option>前日</option></select>
+        </div>
+        <div class="hint">このアプリで追加する予定に、最初から入れておく通知です。予定ごとに変えられます。取り込んだ予定に使うかどうかは、「カレンダー」のページでカレンダーごとに決めます。</div>
       </div>
     </div>
 
@@ -410,8 +430,12 @@
     <span>カレンダー</span><select class="wide" id="editorCal"><option>仕事用</option><option>個人用</option></select>
     <span>件名</span><input class="wide" id="editorSum" placeholder="件名">
     <span></span><label class="wide"><input type="checkbox" id="editorAllDay"> 終日</label>
-    <span>開始</span><input type="date" value="2026-09-10"><input class="time" type="time" value="09:00">
-    <span>終了</span><input type="date" value="2026-09-10"><input class="time" type="time" value="10:00">
+    <span>開始</span><input type="date" value="2026-09-10"><input class="time" type="time" value="15:00">
+    <span>終了</span><input type="date" value="2026-09-10"><input class="time" type="time" value="16:00">
+    <!-- 通知。時間指定は 2 つまで、終日は「なし・当日・前日」と時刻を 1 つ。 -->
+    <span>通知</span>
+    <div class="wide row" id="editorTimed"><select><option>15 分前</option></select><select><option>なし</option></select></div>
+    <div class="wide row" id="editorAllDayAlarm" style="display:none"><select><option>なし</option><option>当日</option><option>前日</option></select></div>
     <span>場所</span><input class="wide" placeholder="場所">
     <span>メモ</span><textarea class="wide" rows="3" placeholder="メモ"></textarea>
     <div class="hint" id="editorHint"></div>
@@ -423,7 +447,7 @@
 const EVENTS = {
   4:[{c:'work',t:'スプリント計画',w:'09:30 - 11:00',l:'第2会議室'}],
   7:[{c:'priv',t:'歯科',w:'18:30 - 19:00',l:'駅前クリニック'}],
-  10:[{c:'work',t:'定例会議',w:'10:00 - 11:00',l:'第1会議室'},
+  10:[{c:'work',t:'定例会議',w:'10:00 - 11:00',l:'第1会議室',n:'15 分前'},
       {c:'work',t:'設計レビュー',w:'14:00 - 15:30',l:'オンライン'},
       {c:'priv',t:'ジム',w:'19:00 - 20:00',l:'スポーツクラブ'}],
   15:[{c:'hol',t:'敬老の日',w:'終日',l:''}],
@@ -496,7 +520,7 @@ function side(){
   evs.forEach((e,i)=>{
     const d=document.createElement('div');
     d.className='item b-'+e.c+(i===0?' sel':'');
-    d.innerHTML='<div class="when">'+e.w+'</div><div class="sum">'+e.t+'</div>'
+    d.innerHTML='<div class="when">'+(e.n?'<span class="bell" title="通知: '+e.n+'">&#xEA8F;</span>':'')+e.w+'</div><div class="sum">'+e.t+'</div>'
       +(e.l?'<div class="loc">'+e.l+'</div>':'');
     d.oncontextmenu=ev=>{ev.preventDefault();
       document.querySelectorAll('.item').forEach(x=>x.classList.remove('sel'));
@@ -527,8 +551,12 @@ function openEditor(isNew,e){
   document.getElementById('editor').style.display='flex';
 }
 function closeEditor(){document.getElementById('editor').style.display='none';}
-document.getElementById('editorAllDay').onchange=ev=>
-  document.querySelectorAll('.dlg .time').forEach(x=>x.style.visibility=ev.target.checked?'hidden':'visible');
+document.getElementById('editorAllDay').onchange=ev=>{
+  const on=ev.target.checked;
+  document.querySelectorAll('.dlg .time').forEach(x=>x.style.visibility=on?'hidden':'visible');
+  document.getElementById('editorTimed').style.display=on?'none':'flex';
+  document.getElementById('editorAllDayAlarm').style.display=on?'flex':'none';
+};
 
 // 月表示の矢印キー操作。← → が 1 日、↑ ↓ が 1 週間。
 document.addEventListener('keydown',e=>{
@@ -569,7 +597,13 @@ const PRESETS={
     palette:['#7AA2F7','#7DCFFF','#9ECE6A','#BB9AF7','#F7768E','#FF9E64','#E0AF68','#787C99']},
   'dracula':{dark:1,bg:'#282a36',layer:'#21222c',stroke:'#44475a',text:'#f8f8f2',text2:'#8b95c4',
     accent:'#bd93f9',sat:'#8be9fd',sun:'#ff5555',grid:'#44475a',
-    palette:['#BD93F9','#FF79C6','#8BE9FD','#50FA7B','#FFB86C','#FF5555','#F1FA8C','#6272A4']}
+    palette:['#BD93F9','#FF79C6','#8BE9FD','#50FA7B','#FFB86C','#FF5555','#F1FA8C','#6272A4']},
+  'lo-cal-light':{dark:0,bg:'#f5f0e6',layer:'#fdfaf2',stroke:'#dcd3c2',text:'#23223a',text2:'#696a8a',
+    accent:'#c85a1e',sat:'#3f5873',sun:'#b8323f',grid:'#dcd3c2',
+    palette:['#C85A1E','#3F5873','#B8323F','#2F7D5B','#6B55A8','#9A7418','#1F7A85','#A8467E','#696A8A']},
+  'lo-cal-dark':{dark:1,bg:'#23223a',layer:'#2e2d4a',stroke:'#4a4970',text:'#eee9dd',text2:'#a7aabf',
+    accent:'#ee7a3e',sat:'#92b7df',sun:'#f2727f',grid:'#4a4970',
+    palette:['#EE7A3E','#92B7DF','#F2727F','#7CC7A4','#B9A3E3','#E3C16F','#5FB8C2','#E89AC7','#A7AABF']}
 };
 
 function setPreset(id){

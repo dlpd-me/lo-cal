@@ -9,6 +9,12 @@ public static class IcsWriter
 {
     private const string ProdId = "-//Calendar//Local ICS Viewer//JA";
 
+    /// <summary>
+    /// 通知をアプリで決めた予定の目印（<see cref="CalendarEvent.AlarmsEdited"/>）。
+    /// 「通知しない」と決めた予定と、取り込んだだけで通知の無い予定を、マスタの中で区別するための独自項目。
+    /// </summary>
+    internal const string AlarmsEditedProperty = "X-CALENDAR-ALARMS-EDITED";
+
     public static string Write(IEnumerable<CalendarEvent> events, string? calendarName = null)
     {
         ArgumentNullException.ThrowIfNull(events);
@@ -101,6 +107,29 @@ public static class IcsWriter
         foreach (var a in e.Attendees)
         {
             AppendLine(sb, "ATTENDEE", null, a);
+        }
+
+        if (e.AlarmsEdited)
+        {
+            AppendLine(sb, AlarmsEditedProperty, null, "TRUE");
+        }
+
+        foreach (var alarm in e.Alarms)
+        {
+            AppendLine(sb, "BEGIN", null, "VALARM");
+            AppendLine(sb, "ACTION", null, "DISPLAY");
+            AppendLine(sb, "DESCRIPTION", null, IcsContentLine.Escape(string.IsNullOrEmpty(e.Summary) ? "通知" : e.Summary));
+            if (alarm.At is { } at)
+            {
+                AppendLine(sb, "TRIGGER", at.Kind == CalDateTimeKind.Zoned
+                    ? $"VALUE=DATE-TIME;TZID={at.TzId}" : "VALUE=DATE-TIME", at.ToIcsValue());
+            }
+            else
+            {
+                AppendLine(sb, "TRIGGER", alarm.FromEnd ? "RELATED=END" : null, EventAlarm.FormatDuration(alarm.Offset));
+            }
+
+            AppendLine(sb, "END", null, "VALARM");
         }
 
         AppendLine(sb, "END", null, "VEVENT");

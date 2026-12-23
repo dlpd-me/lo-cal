@@ -116,7 +116,8 @@ public sealed class SourceSnapshot
         e.Summary, e.Location, e.Description,
         e.Sequence.ToString(), e.Rule?.Raw ?? string.Empty, e.Status ?? string.Empty,
         string.Join(',', e.ExDates.Select(x => x.ToIcsValue())),
-        string.Join(',', e.Categories), e.Organizer ?? string.Empty, string.Join(',', e.Attendees));
+        string.Join(',', e.Categories), e.Organizer ?? string.Empty, string.Join(',', e.Attendees),
+        string.Join(',', e.Alarms), e.AlarmsEdited.ToString());
 }
 
 /// <summary>1 回の同期で発生した UID 単位の差分（要求 2.3 / 2.4）。</summary>

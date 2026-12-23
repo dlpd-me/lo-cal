@@ -167,8 +167,16 @@
                                 <Rectangle Grid.Column="0" Fill="{x:Bind ColorBrush}" RadiusX="2" RadiusY="2" />
                                 <StackPanel Grid.Column="1">
                                     <!-- 1段目: 日時 (8pt) -->
-                                    <TextBlock Text="{x:Bind TimeText}" Opacity="0.75"
-                                               FontSize="{StaticResource SmallFontSize}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <TextBlock Text="{x:Bind TimeText}" Opacity="0.75"
+                                                   FontSize="{StaticResource SmallFontSize}" />
+                                        <!-- 通知のある予定のベル。時間はツールチップに出す。 -->
+                                        <FontIcon Glyph="{x:Bind local:ScheduleItem.BellGlyph}" FontSize="10"
+                                                  Opacity="0.75" VerticalAlignment="Center"
+                                                  Visibility="{x:Bind AlarmVisibility}"
+                                                  AutomationProperties.Name="{x:Bind AlarmToolTip}"
+                                                  ToolTipService.ToolTip="{x:Bind AlarmToolTip}" />
+                                    </StackPanel>
                                     <!-- 2段目: タイトル -->
                                     <TextBlock Text="{x:Bind Summary}" TextWrapping="Wrap" />
                                     <!-- 3段目: 場所 (8pt) -->

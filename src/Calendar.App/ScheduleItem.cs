@@ -20,6 +20,16 @@ public sealed class ScheduleItem
 
     public required Brush ColorBrush { get; init; }
 
+    /// <summary>通知のベルの印（Segoe Fluent Icons の Ringer）。</summary>
+    public const string BellGlyph = "\uEA8F";
+
+    /// <summary>通知の説明（「15 分前、開始時刻」など）。通知が無ければ空。</summary>
+    public string AlarmText { get; init; } = string.Empty;
+
+    public string AlarmToolTip => $"通知: {AlarmText}";
+
+    public Visibility AlarmVisibility => AlarmText.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+
     public string Uid => Occurrence.Uid;
 
     public string SourceId => Occurrence.SourceId;

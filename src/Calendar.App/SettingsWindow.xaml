@@ -18,6 +18,49 @@
                     <TextBlock Text="{x:Bind Name}" VerticalAlignment="Center" />
                 </StackPanel>
             </DataTemplate>
+
+            <!--
+                左ナビの開閉ボタン（≡）。既定の見た目は AnimatedIcon（Lottie のベクター）で、100% 表示では 3 本の線の
+                真ん中が半ピクセルの位置に来て 2 行にまたがり、灰色に滲む。フォントのグリフ（Segoe Fluent Icons の
+                GlobalNavigationButton、&#xE700;）はヒンティングでピクセルに揃うため、テンプレートを置き換えてグリフで描く。
+                大きさ・余白などほかの設定は既定のスタイル（PaneToggleButtonStyle）を引き継ぐ。
+            -->
+            <Style x:Key="CrispPaneToggleButtonStyle" TargetType="Button" BasedOn="{StaticResource PaneToggleButtonStyle}">
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid x:Name="LayoutRoot"
+                                  Background="{TemplateBinding Background}"
+                                  CornerRadius="{TemplateBinding CornerRadius}">
+                                <FontIcon x:Name="Icon" Glyph="&#xE700;" FontSize="16"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                                          Foreground="{TemplateBinding Foreground}" />
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="LayoutRoot.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="LayoutRoot.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                                <Setter Target="Icon.Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="Icon.Foreground" Value="{ThemeResource TextFillColorDisabledBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
         </Grid.Resources>
 
         <Grid.RowDefinitions>
@@ -34,6 +77,7 @@
         <NavigationView x:Name="SettingsNav" Grid.Row="0"
                         PaneDisplayMode="Auto" OpenPaneLength="200"
                         IsBackButtonVisible="Collapsed" IsSettingsVisible="False"
+                        PaneToggleButtonStyle="{StaticResource CrispPaneToggleButtonStyle}"
                         SelectionChanged="OnSettingsNavSelectionChanged"
                         DisplayModeChanged="OnSettingsNavDisplayModeChanged">
             <NavigationView.MenuItems>
@@ -47,6 +91,11 @@
                 <NavigationViewItem Content="外観" Tag="AppearancePage">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE771;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="通知" Tag="NotificationPage">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xEA8F;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="起動と常駐" Tag="StartupPage">
@@ -163,6 +212,12 @@
                                 <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
                                            Text="増分更新: 購読ファイルにある予定を UID キーで追加・更新します。差分ファイルを配置する運用向けで、削除は反映しません（削除は予定一覧の右クリックから行います）。同期: 購読ファイルの内容でマスタを全置換し、消えた予定は削除します。期間内同期: 購読ファイルにある予定の始期〜終期を期間とし、期間内に始まる予定だけを同期します（追加・更新・削除）。期間外の予定はそのまま残します。" />
 
+                                <TextBlock Text="取り込んだ予定の通知" FontWeight="SemiBold" FontSize="13" />
+                                <CheckBox x:Name="RingImportedCheck" Content="予定に付いている通知を鳴らす" />
+                                <CheckBox x:Name="ApplyDefaultAlarmCheck" Content="通知が付いていない予定に、既定の通知を使う" />
+                                <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
+                                           Text="購読やインポートで取り込んだ予定が対象です。このアプリで通知を決めた予定は、決めたとおりに鳴ります。既定の通知は「通知」のページで設定します。" />
+
                                 <!-- 左ナビの分だけ幅が狭いので、4 つを 2 段に分けて右端で見切れないようにする。 -->
                                 <StackPanel Spacing="8">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
@@ -175,59 +230,6 @@
                                                 Click="OnImportCsvClick" />
                                     </StackPanel>
                                 </StackPanel>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- ================= 予定（確認） ================= -->
-                        <TextBlock Text="予定（確認）" FontSize="18" FontWeight="SemiBold" />
-                        <Border Padding="12" CornerRadius="6"
-                                Background="{ThemeResource LayerFillColorDefaultBrush}"
-                                BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
-                            <StackPanel Spacing="10">
-                                <TextBlock x:Name="EventTargetText" FontSize="13" Opacity="0.8"
-                                           Text="カレンダーを選択してください" />
-
-                                <Grid ColumnSpacing="10" Padding="4,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="150" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="120" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="日時" FontSize="11" Opacity="0.6" />
-                                    <TextBlock Grid.Column="1" Text="件名" FontSize="11" Opacity="0.6" />
-                                    <TextBlock Grid.Column="2" Text="場所" FontSize="11" Opacity="0.6" />
-                                    <TextBlock Grid.Column="3" Text="カテゴリ" FontSize="11" Opacity="0.6" />
-                                </Grid>
-
-                                <ListView x:Name="EventListView" SelectionMode="None" MaxHeight="280">
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate x:DataType="local:EventRow">
-                                            <Grid ColumnSpacing="10" Padding="0,4">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="150" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="160" />
-                                                    <ColumnDefinition Width="120" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="{x:Bind WhenText}" FontSize="12"
-                                                           VerticalAlignment="Center" />
-                                                <TextBlock Grid.Column="1" Text="{x:Bind Summary}"
-                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                                           ToolTipService.ToolTip="{x:Bind Summary}" />
-                                                <TextBlock Grid.Column="2" Text="{x:Bind Location}" FontSize="12"
-                                                           Opacity="0.7" TextTrimming="CharacterEllipsis"
-                                                           VerticalAlignment="Center" />
-                                                <TextBlock Grid.Column="3" Text="{x:Bind Categories}" FontSize="12"
-                                                           Opacity="0.7" TextTrimming="CharacterEllipsis"
-                                                           VerticalAlignment="Center" />
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
-
-                                <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
-                                           Text="この一覧は確認用です。予定の削除はカレンダー画面の右クリックメニューから、入れ替えはカレンダーを作り直して再インポートしてください。" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -414,6 +416,47 @@
                                 </Grid>
                                 <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
                                            Text="未インストールのフォントを選んだ場合は、Windows が近いフォントで表示します。ボタンなど一部の表示は次回起動時に切り替わります。" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+
+                <ScrollViewer x:Name="NotificationPage" Padding="24,20" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" MaxWidth="1000" />
+                        </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="16">
+                        <TextBlock Text="通知" FontSize="24" FontWeight="SemiBold" />
+                        <Border Padding="12" CornerRadius="6"
+                                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                            <StackPanel Spacing="8">
+                                <CheckBox x:Name="NotificationCheck" Content="予定の通知を出す"
+                                          Click="OnNotificationToggled" />
+                                <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
+                                           Text="予定に設定した時刻に、Windows の通知を出します。表示をオフにしたカレンダーの予定は通知しません。通知はアプリの起動中に出るので、いつも受け取るには「起動と常駐」で通知領域に常駐させてください。止まっている間に過ぎた通知は、次に起動したとき、まだ終わっていない予定の分だけ出します。" />
+
+                                <TextBlock Text="既定の通知" FontWeight="SemiBold" FontSize="13" Margin="0,8,0,0" />
+                                <Grid ColumnSpacing="10" RowSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="時間を指定した予定" VerticalAlignment="Center" />
+                                    <Border x:Name="DefaultTimedAlarmHost" Grid.Row="0" Grid.Column="1" />
+
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="終日の予定" VerticalAlignment="Center" />
+                                    <Border x:Name="DefaultAllDayAlarmHost" Grid.Row="1" Grid.Column="1" />
+                                </Grid>
+                                <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
+                                           Text="このアプリで追加する予定に、最初から入れておく通知です。予定ごとに変えられます。取り込んだ予定に使うかどうかは、「カレンダー」のページでカレンダーごとに決めます。" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

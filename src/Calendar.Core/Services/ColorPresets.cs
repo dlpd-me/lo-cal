@@ -25,6 +25,8 @@ public static class ColorPresets
         TokyoNightLight(),
         TokyoNightDark(),
         Dracula(),
+        LoCalLight(),
+        LoCalDark(),
     };
 
     /// <summary>ID からプリセットを引く。未知の ID や null は既定へ落とす。</summary>
@@ -272,6 +274,71 @@ public static class ColorPresets
             new("#FF5555", "レッド"),
             new("#F1FA8C", "イエロー"),
             new("#6272A4", "コメント"),
+        },
+    };
+
+    /// <summary>
+    /// dlpd.me の Lo-Cal 紹介ページの配色を明るい背景へ置き換えたもの。紙色の背景に夜の紺紫の文字、
+    /// 補足の文字はアプリアイコン「Lo-Cal ライト」の灰紫。柿色（#EE7A3E）は紙色の上では文字・線として弱い（2.5:1）ため、
+    /// アクセントは濃い柿色にする。
+    /// </summary>
+    private static ColorPreset LoCalLight() => new()
+    {
+        Id = "lo-cal-light",
+        Name = "Lo-Cal ライト",
+        Base = PresetBase.Light,
+        Background = "#F5F0E6",
+        Layer = "#FDFAF2",
+        Stroke = "#DCD3C2",
+        TextPrimary = "#23223A",
+        TextSecondary = "#696A8A",
+        Accent = "#C85A1E",
+        Saturday = "#3F5873",
+        Sunday = "#B8323F",
+        GridLine = "#DCD3C2",
+        Palette = new PaletteColor[]
+        {
+            new("#C85A1E", "柿色"),
+            new("#3F5873", "紺"),
+            new("#B8323F", "ローズ"),
+            new("#2F7D5B", "グリーン"),
+            new("#6B55A8", "パープル"),
+            new("#9A7418", "マスタード"),
+            new("#1F7A85", "ティール"),
+            new("#A8467E", "ピンク"),
+            new("#696A8A", "灰紫"),
+        },
+    };
+
+    /// <summary>
+    /// dlpd.me の Lo-Cal 紹介ページそのものの配色（コンセプト「夜の部屋で聴く lo-fi」）。
+    /// 紺紫の背景に柿色と空色。日曜・祝日はアクセントの柿色と分けるため、紹介ページに無い赤系（ローズ）を足す。
+    /// </summary>
+    private static ColorPreset LoCalDark() => new()
+    {
+        Id = "lo-cal-dark",
+        Name = "Lo-Cal ダーク",
+        Base = PresetBase.Dark,
+        Background = "#23223A",
+        Layer = "#2E2D4A",
+        Stroke = "#4A4970",
+        TextPrimary = "#EEE9DD",
+        TextSecondary = "#A7AABF",
+        Accent = "#EE7A3E",
+        Saturday = "#92B7DF",
+        Sunday = "#F2727F",
+        GridLine = "#4A4970",
+        Palette = new PaletteColor[]
+        {
+            new("#EE7A3E", "柿色"),
+            new("#92B7DF", "空色"),
+            new("#F2727F", "ローズ"),
+            new("#7CC7A4", "ミント"),
+            new("#B9A3E3", "ラベンダー"),
+            new("#E3C16F", "マスタード"),
+            new("#5FB8C2", "ティール"),
+            new("#E89AC7", "ピンク"),
+            new("#A7AABF", "グレー"),
         },
     };
 }

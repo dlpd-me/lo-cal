@@ -38,6 +38,15 @@ public sealed class CalendarEvent
 
     public IReadOnlyList<string> Attendees { get; init; } = Array.Empty<string>();
 
+    /// <summary>通知（VALARM）。実際に鳴らすものは <c>AlarmPlanner.Effective</c> で決まる。</summary>
+    public IReadOnlyList<EventAlarm> Alarms { get; init; } = Array.Empty<EventAlarm>();
+
+    /// <summary>
+    /// 通知をアプリで決めた予定か。true なら <see cref="Alarms"/> をそのまま使い（空なら鳴らさない）、
+    /// false（取り込んだままの予定）なら、カレンダーごとの設定に従う。
+    /// </summary>
+    public bool AlarmsEdited { get; init; }
+
     /// <summary>所属カレンダー（ソース）の ID。</summary>
     public string SourceId { get; init; } = string.Empty;
 
@@ -74,6 +83,8 @@ public sealed class CalendarEvent
         Status = Status,
         Organizer = Organizer,
         Attendees = Attendees,
+        Alarms = Alarms,
+        AlarmsEdited = AlarmsEdited,
         SourceId = sourceId,
     };
 

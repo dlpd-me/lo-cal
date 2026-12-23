@@ -53,6 +53,7 @@ public static class IcsParser
         var anyLine = false;
 
         EventBuilder? current = null;
+        var inAlarm = false;
         var tzStack = new Stack<TimeZoneBuilder>();
         var skipDepth = 0;
 
@@ -88,8 +89,12 @@ public static class IcsParser
                         }
 
                         break;
+                    case "VALARM" when current is not null:
+                        inAlarm = true;
+                        current.BeginAlarm();
+                        break;
                     default:
-                        // VTODO / VJOURNAL / VALARM など: 対応する END まで読み飛ばす。
+                        // VTODO / VJOURNAL など: 対応する END まで読み飛ばす。
                         skipDepth = 1;
                         break;
                 }
@@ -112,6 +117,7 @@ public static class IcsParser
                         sawCalendarEnd = true;
                         break;
                     case "VEVENT":
+                        inAlarm = false;
                         if (current is not null)
                         {
                             var built = current.Build(sourceId, warnings);
@@ -123,6 +129,10 @@ public static class IcsParser
                             current = null;
                         }
 
+                        break;
+                    case "VALARM":
+                        inAlarm = false;
+                        current?.EndAlarm();
                         break;
                     case "VTIMEZONE":
                         if (tzStack.Count > 0)
@@ -142,6 +152,13 @@ public static class IcsParser
 
             if (skipDepth > 0)
             {
+                continue;
+            }
+
+            if (current is not null && inAlarm)
+            {
+                // DESCRIPTION など予定と同じ名前の項目があるため、予定には渡さない。
+                current.ApplyAlarm(line, warnings);
                 continue;
             }
 
@@ -342,6 +359,59 @@ public static class IcsParser
         private CalDateTime? _dtStamp;
         private string? _status;
         private string? _organizer;
+        private readonly List<EventAlarm> _alarms = new();
+        private bool _alarmsEdited;
+        private EventAlarm? _alarm;
+        private string _alarmAction = string.Empty;
+
+        public void BeginAlarm()
+        {
+            _alarm = null;
+            _alarmAction = string.Empty;
+        }
+
+        public void ApplyAlarm(IcsContentLine line, List<string> warnings)
+        {
+            switch (line.Name)
+            {
+                case "ACTION":
+                    _alarmAction = line.Value.Trim().ToUpperInvariant();
+                    break;
+
+                case "TRIGGER":
+                    var parameters = line.Parameters;
+                    if (parameters is not null && parameters.TryGetValue("VALUE", out var kind) &&
+                        string.Equals(kind, "DATE-TIME", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _alarm = CalDateTime.TryParse(line.Value, parameters, out var at)
+                            ? new EventAlarm(TimeSpan.Zero, At: at) : null;
+                    }
+                    else if (TryParseDuration(line.Value, out var offset))
+                    {
+                        _alarm = new EventAlarm(offset, parameters is not null &&
+                            parameters.TryGetValue("RELATED", out var related) &&
+                            string.Equals(related, "END", StringComparison.OrdinalIgnoreCase));
+                    }
+
+                    if (_alarm is null)
+                    {
+                        warnings.Add($"TRIGGER を解釈できません: {line.Value}");
+                    }
+
+                    break;
+            }
+        }
+
+        /// <summary>画面に出せる通知（DISPLAY・AUDIO、種類の無いもの）だけを残す。メール送信などは扱わない。</summary>
+        public void EndAlarm()
+        {
+            if (_alarm is { } alarm && (_alarmAction is "" or "DISPLAY" or "AUDIO") && !_alarms.Contains(alarm))
+            {
+                _alarms.Add(alarm);
+            }
+
+            _alarm = null;
+        }
 
         public void Apply(IcsContentLine line, List<string> warnings)
         {
@@ -442,6 +512,10 @@ public static class IcsParser
                     _organizer = line.TextValue.Trim();
                     break;
 
+                case IcsWriter.AlarmsEditedProperty:
+                    _alarmsEdited = string.Equals(line.Value.Trim(), "TRUE", StringComparison.OrdinalIgnoreCase);
+                    break;
+
                 case "STATUS":
                     _status = line.TextValue.Trim().ToUpperInvariant();
                     break;
@@ -518,6 +592,8 @@ public static class IcsParser
                 Status = _status,
                 Organizer = _organizer,
                 Attendees = _attendees,
+                Alarms = _alarms,
+                AlarmsEdited = _alarmsEdited,
                 SourceId = sourceId,
             };
         }

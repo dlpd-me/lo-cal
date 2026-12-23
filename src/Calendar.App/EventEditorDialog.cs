@@ -13,6 +13,9 @@ internal sealed class EventEditorDialog
 {
     private readonly EventDraft _draft;
     private readonly IReadOnlyList<CalendarSource> _sources;
+    private readonly bool _notificationsEnabled;
+    private readonly TimedAlarmInput _timedAlarms;
+    private readonly AllDayAlarmInput _allDayAlarms;
 
     private readonly ComboBox _calendarBox = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly TextBox _summaryBox = new() { PlaceholderText = "件名" };
@@ -40,17 +43,23 @@ internal sealed class EventEditorDialog
     private TimeSpan _duration;
     private bool _syncing;
 
-    private EventEditorDialog(EventDraft draft, IReadOnlyList<CalendarSource> sources)
+    /// <summary>終日へ切り替えたときの内容。終日を外したときに時間指定へ戻すために使う。</summary>
+    private AllDaySwitch? _allDaySwitch;
+
+    private EventEditorDialog(EventDraft draft, IReadOnlyList<CalendarSource> sources, bool notificationsEnabled)
     {
         _draft = draft;
         _sources = sources;
+        _notificationsEnabled = notificationsEnabled;
+        _timedAlarms = new TimedAlarmInput(draft.TimedAlarms);
+        _allDayAlarms = new AllDayAlarmInput(draft.AllDayAlarms);
     }
 
     /// <summary>ダイアログを表示し、保存が押されたら入力を反映した下書きを返す。取り消しなら null。</summary>
     public static async Task<EventDraft?> ShowAsync(
-        XamlRoot xamlRoot, EventDraft draft, IReadOnlyList<CalendarSource> sources)
+        XamlRoot xamlRoot, EventDraft draft, IReadOnlyList<CalendarSource> sources, bool notificationsEnabled)
     {
-        var editor = new EventEditorDialog(draft, sources);
+        var editor = new EventEditorDialog(draft, sources, notificationsEnabled);
         return await editor.ShowCoreAsync(xamlRoot) ? draft : null;
     }
 
@@ -59,6 +68,9 @@ internal sealed class EventEditorDialog
         var dialog = new ContentDialog
         {
             XamlRoot = xamlRoot,
+            // ダイアログはウィンドウの明暗を引き継がず OS の設定で描かれるため、合わせる。
+            // 揃えないと、プレースホルダーの色が入力欄の面に合わない。
+            RequestedTheme = (xamlRoot.Content as FrameworkElement)?.ActualTheme ?? ElementTheme.Default,
             Title = _draft.IsNew ? "予定を追加" : "予定を修正",
             Content = BuildContent(),
             PrimaryButtonText = "保存",
@@ -102,8 +114,8 @@ internal sealed class EventEditorDialog
         _endTime.SelectedTime = _draft.End.TimeOfDay;
         _duration = _draft.End - _draft.Start;
 
-        _allDayBox.Checked += (_, _) => ApplyAllDay();
-        _allDayBox.Unchecked += (_, _) => ApplyAllDay();
+        _allDayBox.Checked += (_, _) => OnAllDayChecked();
+        _allDayBox.Unchecked += (_, _) => OnAllDayUnchecked();
         _startDate.DateChanged += (_, _) => OnStartChanged();
         _startTime.SelectedTimeChanged += (_, _) => OnStartChanged();
         _endDate.DateChanged += (_, _) => RememberDuration();
@@ -120,11 +132,27 @@ internal sealed class EventEditorDialog
         AddRow(grid, ref row, string.Empty, _allDayBox);
         AddRow(grid, ref row, "開始", _startDate, _startTime);
         AddRow(grid, ref row, "終了", _endDate, _endTime);
+        var alarms = new StackPanel();
+        alarms.Children.Add(_timedAlarms.Panel);
+        alarms.Children.Add(_allDayAlarms.Panel);
+        AddRow(grid, ref row, "通知", alarms);
         AddRow(grid, ref row, "場所", _locationBox);
         AddRow(grid, ref row, "メモ", _descriptionBox);
 
         var panel = new StackPanel { Spacing = 8 };
         panel.Children.Add(grid);
+
+        if (!_notificationsEnabled)
+        {
+            panel.Children.Add(Hint("予定の通知は、設定画面の「通知」でオフになっています。"));
+        }
+
+        if (_draft.Alarms.Count > (_draft.IsAllDay ? AlarmPlanner.MaxAllDay : AlarmPlanner.MaxTimed))
+        {
+            panel.Children.Add(Hint(
+                $"取り込んだ通知が {_draft.Alarms.Count} 件あります（{string.Join("、", _draft.Alarms.Select(a => a.Describe(_draft.IsAllDay)))}）。" +
+                "通知を変えると、選んだものだけになります。"));
+        }
 
         if (_draft.IsSeries)
         {
@@ -175,11 +203,55 @@ internal sealed class EventEditorDialog
         row++;
     }
 
+    private void OnAllDayChecked()
+    {
+        var change = _draft.SwitchToAllDay(ReadStart(), ReadEnd());
+        _allDaySwitch = change;
+        SetRange(
+            change.First.ToDateTime(TimeOnly.FromDateTime(change.TimedStart)),
+            change.Last.ToDateTime(TimeOnly.FromDateTime(change.TimedEnd)));
+        ApplyAllDay();
+    }
+
+    private void OnAllDayUnchecked()
+    {
+        if (_allDaySwitch is { } change)
+        {
+            var (start, end) = _draft.SwitchToTimed(
+                change, DateOnly.FromDateTime(ReadStart()), DateOnly.FromDateTime(ReadEnd()));
+            SetRange(start, end);
+            _allDaySwitch = null;
+        }
+
+        ApplyAllDay();
+    }
+
+    /// <summary>開始と終了の入力欄を、連動させずにまとめて書き換える。</summary>
+    private void SetRange(DateTime start, DateTime end)
+    {
+        _syncing = true;
+        try
+        {
+            _startDate.Date = new DateTimeOffset(start.Date);
+            _startTime.SelectedTime = start.TimeOfDay;
+            _endDate.Date = new DateTimeOffset(end.Date);
+            _endTime.SelectedTime = end.TimeOfDay;
+        }
+        finally
+        {
+            _syncing = false;
+        }
+
+        _duration = end - start;
+    }
+
     private void ApplyAllDay()
     {
         var allDay = _allDayBox.IsChecked == true;
         _startTime.Visibility = allDay ? Visibility.Collapsed : Visibility.Visible;
         _endTime.Visibility = allDay ? Visibility.Collapsed : Visibility.Visible;
+        _timedAlarms.Panel.Visibility = allDay ? Visibility.Collapsed : Visibility.Visible;
+        _allDayAlarms.Panel.Visibility = allDay ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>開始を動かしたら、長さを保ったまま終了も動かす。</summary>
@@ -201,6 +273,8 @@ internal sealed class EventEditorDialog
         {
             _syncing = false;
         }
+
+        NoteTimedInput();
     }
 
     private void RememberDuration()
@@ -208,6 +282,16 @@ internal sealed class EventEditorDialog
         if (!_syncing)
         {
             _duration = ReadEnd() - ReadStart();
+            NoteTimedInput();
+        }
+    }
+
+    /// <summary>時間指定で変えた日時を下書きへ伝える。終日の間の変更は、終日を外すときに伝わる。</summary>
+    private void NoteTimedInput()
+    {
+        if (_allDayBox.IsChecked != true)
+        {
+            _draft.NoteTimedInput(ReadStart(), ReadEnd());
         }
     }
 
@@ -230,6 +314,8 @@ internal sealed class EventEditorDialog
         _draft.IsAllDay = _allDayBox.IsChecked == true;
         _draft.Start = _draft.IsAllDay ? ReadStart().Date : ReadStart();
         _draft.End = _draft.IsAllDay ? ReadEnd().Date : ReadEnd();
+        _draft.TimedAlarms = _timedAlarms.Read();
+        _draft.AllDayAlarms = _allDayAlarms.Read();
     }
 
     private int IndexOfSource(string sourceId)

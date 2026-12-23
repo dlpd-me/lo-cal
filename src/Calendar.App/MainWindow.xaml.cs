@@ -381,6 +381,10 @@ public sealed partial class MainWindow : Window
         try
         {
             appWindow.SetIcon(path);
+
+            // SetIcon は小アイコンにも 32px のフレームを渡し、タイトルバーで縮めて描かれて潰れる。
+            // 表示倍率に合った大きさのフレームで小・大を設定し直す。
+            WindowIcons.Apply(Microsoft.UI.Win32Interop.GetWindowFromWindowId(appWindow.Id), path);
         }
         catch (Exception)
         {
@@ -462,6 +466,19 @@ public sealed partial class MainWindow : Window
         _anchor = DateOnly.FromDateTime(DateTime.Today);
         _selected = _anchor;
         Render();
+    }
+
+    /// <summary>指定した日へ移り、その日を選ぶ（通知のクリックから使う）。</summary>
+    internal void GoToDate(DateOnly date)
+    {
+        _anchor = date;
+        _selected = date;
+
+        // 開いた直後でまだ描いていなければ、OnLoaded がこの日で描く。
+        if (_initialized)
+        {
+            Render();
+        }
     }
 
     private async void OnReloadClick(object sender, RoutedEventArgs e)
@@ -1380,6 +1397,16 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(summary, 2);
         row.Children.Add(summary);
 
+        if (AlarmText(occurrence) is { Length: > 0 } alarmText)
+        {
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var bell = new FontIcon { Glyph = ScheduleItem.BellGlyph, FontSize = 11, Opacity = 0.75 };
+            ToolTipService.SetToolTip(bell, $"通知: {alarmText}");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(bell, $"通知: {alarmText}");
+            Grid.SetColumn(bell, 3);
+            row.Children.Add(bell);
+        }
+
         var host = new Border { Child = row, CornerRadius = new CornerRadius(3) };
         AttachEventInteraction(host, occurrence, date);
         return host;
@@ -1404,6 +1431,7 @@ public sealed partial class MainWindow : Window
                 Occurrence = occurrence,
                 TimeText = ScheduleItem.FormatTime(occurrence),
                 ColorBrush = EventBrush(occurrence),
+                AlarmText = AlarmText(occurrence),
             });
         }
 
@@ -1414,6 +1442,11 @@ public sealed partial class MainWindow : Window
                 ? $"{occurrences.Count} 件の予定 · 右クリックでメニュー"
                 : $"{holidayName} · {occurrences.Count} 件の予定");
     }
+
+    /// <summary>予定に付いている通知の説明。鳴らない（通知が無い・全体をオフにしている）なら空。</summary>
+    private string AlarmText(EventOccurrence occurrence) => _service.NotificationsEnabled
+        ? string.Join("、", _service.EffectiveAlarms(occurrence.Event).Select(a => a.Describe(occurrence.IsAllDay)))
+        : string.Empty;
 
     private void UpdateStatus()
     {
@@ -1508,18 +1541,22 @@ public sealed partial class MainWindow : Window
         var target = sources.FirstOrDefault(s => s.IsVisible && !s.IsHolidayCalendar)
                      ?? sources.FirstOrDefault(s => s.IsVisible)
                      ?? sources[0];
-        await SaveFromEditorAsync(EventDraft.ForNew(target.Id, date, hour, allDay));
+        await SaveFromEditorAsync(EventDraft.ForNew(
+            target.Id, date, DateTime.Now, hour, allDay, _service.AlarmDefaults));
     }
 
     private async Task EditEventAsync(EventOccurrence occurrence)
     {
         SelectOccurrence(occurrence);
-        await SaveFromEditorAsync(EventDraft.FromEvent(occurrence.Event, _service.Store.TimeZones));
+        await SaveFromEditorAsync(EventDraft.FromEvent(
+            occurrence.Event, _service.Store.TimeZones,
+            _service.EffectiveAlarms(occurrence.Event), _service.AlarmDefaults));
     }
 
     private async Task SaveFromEditorAsync(EventDraft draft)
     {
-        var result = await EventEditorDialog.ShowAsync(RootGrid.XamlRoot, draft, _service.Sources);
+        var result = await EventEditorDialog.ShowAsync(
+            RootGrid.XamlRoot, draft, _service.Sources, _service.NotificationsEnabled);
         if (result is null)
         {
             return;
