@@ -829,7 +829,7 @@ public sealed partial class MainWindow : Window
             Child = panel,
             Padding = new Thickness(3),
             BorderThickness = new Thickness(0.5),
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            BorderBrush = App.ThemeBrush(RootGrid, ThemeColor.Stroke, _preset),
             Tag = date,
             // Background が null の要素はヒットテスト対象外になり、セルの余白を
             // クリックしても反応しない。透明のブラシを敷いてセル全体で受け取る。
@@ -860,7 +860,7 @@ public sealed partial class MainWindow : Window
         cell.BorderThickness = new Thickness(selected ? 1.5 : 0.5);
         cell.BorderBrush = selected
             ? AccentBrush()
-            : (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"];
+            : App.ThemeBrush(RootGrid, ThemeColor.Stroke, _preset);
     }
 
     /// <summary>
@@ -1686,7 +1686,7 @@ public sealed partial class MainWindow : Window
 
     private void ApplyEventSelection(Border element, bool selected) =>
         element.BorderBrush = selected
-            ? (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"]
+            ? App.ThemeBrush(RootGrid, ThemeColor.Text, _preset)
             : TransparentBrush;
 
     /// <summary>予定の選択。描き直さず、枠の色だけを付け替える。</summary>
@@ -1884,9 +1884,7 @@ public sealed partial class MainWindow : Window
     private Color SundayColor => ParseColor(_preset.Sunday);
 
     /// <summary>今日のマーカーや選択枠に使う強調色。プリセット未指定ならシステムのアクセント。</summary>
-    private Brush AccentBrush() => _preset.Accent is null
-        ? (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"]
-        : new SolidColorBrush(ParseColor(_preset.Accent));
+    private Brush AccentBrush() => App.ThemeBrush(RootGrid, ThemeColor.Accent, _preset);
 
     private Brush WeekdayBrush(int dayOfWeek, bool isHoliday)
     {
@@ -1900,7 +1898,7 @@ public sealed partial class MainWindow : Window
             return new SolidColorBrush(ParseColor(_preset.Saturday));
         }
 
-        return (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+        return App.ThemeBrush(RootGrid, ThemeColor.Text, _preset);
     }
 
     /// <summary>

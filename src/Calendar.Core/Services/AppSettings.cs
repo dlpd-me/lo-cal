@@ -197,16 +197,22 @@ public sealed class AppSettings
     public int PollIntervalSeconds { get; set; } = 30;
 }
 
+/// <summary>
+/// 設定 JSON の変換コード（ソース生成）。トリミングした発行物ではリフレクションによる変換が使えないため、
+/// ビルド時に生成する。列挙値は名前で書き、null は書かない。
+/// </summary>
+[JsonSourceGenerationOptions(
+    WriteIndented = true,
+    UseStringEnumConverter = true,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(AppSettings))]
+internal sealed partial class SettingsJsonContext : JsonSerializerContext
+{
+}
+
 /// <summary>設定 JSON の読み書き。書き込みは一時ファイル経由で置換する。</summary>
 public sealed class SettingsStore
 {
-    private static readonly JsonSerializerOptions Options = new()
-    {
-        WriteIndented = true,
-        Converters = { new JsonStringEnumConverter() },
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
-
     public SettingsStore(string? directory = null)
     {
         Directory = directory ?? DefaultDirectory;
@@ -231,7 +237,7 @@ public sealed class SettingsStore
             }
 
             var json = File.ReadAllText(SettingsPath);
-            return JsonSerializer.Deserialize<AppSettings>(json, Options) ?? new AppSettings();
+            return JsonSerializer.Deserialize(json, SettingsJsonContext.Default.AppSettings) ?? new AppSettings();
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
@@ -245,7 +251,7 @@ public sealed class SettingsStore
         ArgumentNullException.ThrowIfNull(settings);
         System.IO.Directory.CreateDirectory(Directory);
 
-        var json = JsonSerializer.Serialize(settings, Options);
+        var json = JsonSerializer.Serialize(settings, SettingsJsonContext.Default.AppSettings);
         var temp = SettingsPath + ".tmp";
         File.WriteAllText(temp, json);
 

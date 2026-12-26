@@ -117,13 +117,15 @@ Release によっては `Calendar-Update-v<版>-win-x64.zip`（差分パッケ�
 
 - .NET 10 / C#
 - WinUI3（Windows App SDK 2.7、アンパッケージ実行）
+- 配布物は Native AOT でコンパイル
 - xUnit（`Calendar.Core` の単体テスト）
 
 ## ビルドと実行
 
-前提: .NET 10 以降の SDK と、Visual Studio 18 以降の「Windows アプリケーション開発」ワークロード
+前提: .NET 10 の SDK（10.0.405 以降の 10.0.4xx。`global.json` で指定）と、Visual Studio 18 以降の「Windows アプリケーション開発」ワークロード
 （WinUI3 の `resources.pri` を生成する MSBuild タスクが必要）。
 Visual Studio（IDE）で .NET 10 をターゲットにしてビルドできるのは 18 以降です。
+配布用の発行（`dotnet publish`）は Native AOT でコンパイルするため、「C++ によるデスクトップ開発」ワークロードも必要です。
 
 下の `dotnet` コマンドでビルドするときは、`Directory.Build.props` が Visual Studio の導入先から
 `resources.pri` の生成タスクだけを探して使います。Visual Studio 2022 の導入先も探しますが、

@@ -1,10 +1,17 @@
 # ビルド・テストと、リリース版の作成（タグ駆動）。Spellbook の ci.yml と同じ形。
 #
+# precheck: 毎回、最初に走る軽い確認（1 CPU の Linux）。build-and-test が要るかを tools/ci/plan.sh で決める。
 # build-and-test: main への push、main 宛ての PR、タグの push、手動実行で走る。ビルドとテストだけ。
+#   文書だけの変更と、PR の CI で検証済みの中身がそのまま main に入ったときは省く。
 # publish: タグの push と手動実行のときだけ。発行 → 配布物 3 種の作成 → 検証を行い、
-#   タグの push なら GitHub Release を作って配布物を添付する（その場で公開する）。
-#   手動実行では Release を作らず、配布物を Actions の成果物（artifact）に置く。
-#   発行やインストーラーの定義を変えたときの試し用。
+#   配布物を Actions の成果物（artifact）に置く。Release は作らない（書き込み権限を持たない）。
+#   手動実行はここまで。発行やインストーラーの定義を変えたときの試し用。
+# release: タグの push のときだけ。publish が検証して置いた成果物をそのまま受け取り、
+#   GitHub Release を作って添付する（その場で公開する）。
+#
+# 権限: 既定は contents: read。書き込めるのは release だけで、そこではリポジトリのコードも
+# NuGet や Chocolatey のパッケージも動かさない（checkout もしない）。ビルド中に動く外部のコードが
+# Release やリポジトリを書き換えられないようにするため。トークンは、使うステップにだけ渡す。
 #
 # 配布物（名前は Spellbook と同じ形。出力先は artifacts/）:
 #   Calendar-Setup-v{version}-win-x64.exe   インストーラー版（Inno Setup）
@@ -16,8 +23,12 @@
 # 手動実行ではタグの無いコミットも試せる（0.9.1-alpha.0.3 のような開発版の番号になる）。
 #
 # push で走らせるのは main とタグだけ。作業ブランチは main 宛ての PR を開いたときに走る。
-# リポジトリが非公開だと windows-latest は分を 2 倍で数え、無料枠（月 2,000 分）を使う。
-# 作業ブランチへの push で走る形にしない。
+# リポジトリが非公開だと、ジョブごとに分へ切り上げた時間がプランの無料枠から引かれる。
+# windows-latest の単価は ubuntu-slim の 5 倍。作業ブランチへの push で走る形にしない。
+#
+# 外部の Action は、タグではなく 40 桁のコミット SHA で参照し、後ろに版をコメントで書く。
+# タグは後から別のコミットへ付け替えられるので、確かめていないコードが走るのを防ぐ。
+# 版を上げるときは SHA とコメントを一緒に替える。
 
 name: CI
 
@@ -38,13 +49,74 @@ env:
   DOTNET_NOLOGO: 'true'
   DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
   PUBLISH_DIR: artifacts/win-x64/Calendar
+  # 発行で Native AOT のコンパイラに渡した入力の一覧。Calendar.exe に実際に入れたパッケージの版が、パスから分かる。
+  ILC_RSP: src/Calendar.App/obj/Release/net10.0-windows10.0.19041.0/win-x64/native/Calendar.ilc.rsp
+  # NuGet の復元を packages.lock.json どおりに限る。食い違えば NU1004、パッケージの中身が違えば NU1403 で止まる。
+  # MSBuild が環境変数をプロパティとして読むので、build・test・publish の中で暗黙に走る復元にも効く。
+  RestoreLockedMode: 'true'
 
+# ジョブで上書きしない限り読み取りだけ。書いていない権限は「なし」になる。
 permissions:
   contents: read
 
+# PR に新しいコミットが push されたら、同じ PR の古い実行を止める。
+# それ以外（main・タグ・手動実行）は実行ごとに別のグループにして、互いに待たせも止めもしない。
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  precheck:
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+
+    # actions: read は、マージした PR の CI の結果を読むため。
+    permissions:
+      contents: read
+      actions: read
+
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # 変更の範囲と、マージ元の PR の中身を調べるのに履歴が要る。
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: build-and-test が要るかを決める
+        # paths-ignore でワークフローごと止めると、必須のチェックが Pending のまま残る。
+        # ワークフローは必ず走らせ、ジョブの if で省く（省いたジョブは成功として報告される）。
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+        run: bash tools/ci/plan.sh
+
+      - name: 判定のテスト
+        run: bash tests/Workflow/test-ci-plan.sh
+
+      - name: release ジョブの検証をテスト
+        # release はタグの push でしか動かないので、公開を止める条件をここで確かめる。
+        # release と同じ Linux で動かす。
+        shell: pwsh
+        run: ./tests/Workflow/Test-ReleaseJob.ps1
+
+      - name: 追加の確認
+        # tools/ci/extra-checks.sh を置いたときだけ動かす。
+        if: hashFiles('tools/ci/extra-checks.sh') != ''
+        run: bash tools/ci/extra-checks.sh
+
   build-and-test:
-    runs-on: windows-latest
+    needs: precheck
+    # 省くのは、precheck が成功して「不要」と決めたときだけ。precheck が失敗したときは、省いて成功扱いに
+    # ならないよう、安いランナーで動かして失敗させる（最初のステップ）。
+    if: ${{ !cancelled() && (needs.precheck.result != 'success' || needs.precheck.outputs.build != 'false') }}
+    runs-on: ${{ needs.precheck.result == 'success' && 'windows-latest' || 'ubuntu-slim' }}
 
     # 既定の打ち切りは 6 時間。テストが停止したとき、それだけ待つ意味はない。
     timeout-minutes: 30
@@ -54,16 +126,41 @@ jobs:
         shell: pwsh
 
     steps:
-      - uses: actions/checkout@v5
+      - name: precheck の失敗を引き継ぐ
+        if: needs.precheck.result != 'success'
+        run: throw 'precheck が失敗したので、ビルドとテストに進みません'
 
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          dotnet-version: '10.0.x'
+          # 既定ではトークンが .git に残り、後のステップで動くコードからも読める。残さない。
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          # SDK の版は global.json で決める（10.0.4xx の最新のパッチ）。
+          global-json-file: global.json
+
+      - name: パッケージの復元（ロックどおり）
+        # 発行（publish ジョブ）は PR では走らないので、発行と同じ条件の復元もここで確かめておく。
+        # ビルドで使うのは後に復元したほうなので、ソリューションを最後にする。
+        run: |
+          Write-Host ".NET SDK $(dotnet --version)"
+          dotnet restore src/Calendar.App/Calendar.App.csproj -p:RuntimeIdentifier=win-x64 -p:SelfContained=true -p:WindowsAppSDKSelfContained=true
+          if ($LASTEXITCODE -ne 0) { throw 'win-x64 の発行用の復元に失敗しました。packages.lock.json を更新したか確かめてください' }
+          dotnet restore Calendar.sln -p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { throw 'ソリューションの復元に失敗しました。packages.lock.json を更新したか確かめてください' }
+
+      - name: 同梱する条件・通知を確かめる
+        # 更新 PR で、使用許諾条件・NOTICE・第三者通知の全文とリンクの差し替え忘れに気付けるようにする。
+        # 復元したパッケージの原文と突き合わせる。後ろは、その確認が差し替え忘れを見逃さないことのテスト。
+        run: |
+          ./tools/packaging/Test-BundledNotices.ps1 -Path src/Calendar.App/packages.lock.json
+          ./tests/Workflow/Test-BundledNoticesCheck.ps1
 
       - name: ビルド
         # アプリ（WinUI3）も含めてソリューション全体をビルドする。Calendar.App は x64 で
         # （-p:Platform を省くと x86 になる）。
-        run: dotnet build Calendar.sln -c Release -p:Platform=x64
+        run: dotnet build Calendar.sln -c Release -p:Platform=x64 --no-restore
 
       - name: テスト
         run: dotnet test tests/Calendar.Core.Tests/Calendar.Core.Tests.csproj -c Release
@@ -78,23 +175,30 @@ jobs:
     # 既定の打ち切りは 6 時間。発行とインストーラーの圧縮で十数分なので、それだけ待つ意味はない。
     timeout-minutes: 45
 
-    permissions:
-      contents: write
+    # release に渡す値と、成果物の ID。
+    outputs:
+      version: ${{ env.VERSION }}
+      base_version: ${{ env.BASE_VERSION }}
+      update_skipped: ${{ env.UPDATE_SKIPPED }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
 
     defaults:
       run:
         shell: pwsh
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # MinVer が版を決めるのと、差分の基準にする直前のタグを探すのに、タグと履歴が要る。
           # 浅い取得ではタグが無く、版が 0.0.0-alpha.0 になる。
           fetch-depth: 0
+          # トークンを .git に残さない（build-and-test と同じ）。
+          persist-credentials: false
 
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
-          dotnet-version: '10.0.x'
+          # SDK の版は global.json で決める（10.0.4xx の最新のパッチ）。
+          global-json-file: global.json
 
       - name: 発行
         # .NET ランタイムと Windows App Runtime を同梱する自己完結構成（利用者に前提ランタイムを求めない）。
@@ -115,37 +219,25 @@ jobs:
           Copy-Item dist/WindowsAppSDK-NOTICE.txt $env:PUBLISH_DIR/
           Copy-Item LICENSE $env:PUBLISH_DIR/LICENSE.txt
 
-      - name: 同梱する使用許諾条件の版を確かめる
-        # インストーラーの同意画面と ZIP に入れる Windows App SDK の条件は、
-        # 実際に同梱する版のものでなければならない。csproj の版が文書に無ければ止める
-        # （版を上げたのに条件の全文や案内のリンクを差し替え忘れた場合）。
-        run: |
-          [xml]$proj = Get-Content src/Calendar.App/Calendar.App.csproj
-          # 参照するのは WinUI の部品パッケージだけ（まとめ役の Microsoft.WindowsAppSDK は AI・機械学習の部品まで引き込むため）。
-          $sdk = @($proj.Project.ItemGroup.PackageReference | Where-Object { $_.Include -eq 'Microsoft.WindowsAppSDK.WinUI' })[0].Version
-          if (-not $sdk) { throw 'Calendar.App.csproj から Microsoft.WindowsAppSDK.WinUI の版を読めません' }
-          $stale = 'dist/WindowsAppSDK-LICENSE.txt', 'dist/README.txt', 'dist/THIRD-PARTY-NOTICES.txt' |
-            Where-Object { -not (Select-String -Path $_ -SimpleMatch "Microsoft.WindowsAppSDK.WinUI/$sdk/License" -Quiet) }
-          if ($stale) { throw "Windows App SDK $sdk の使用許諾条件を指していない文書があります: $($stale -join ', ')" }
-          Write-Host "Windows App SDK $sdk の使用許諾条件を同梱します"
+      - name: 同梱する条件・通知を確かめる
+        # インストーラーの同意画面と ZIP に入れる条件・通知は、実際に同梱する版のものでなければならない。
+        # 版はコンパイラに渡した入力（ILC_RSP）から読み、全文はパッケージの原文と突き合わせる。
+        run: ./tools/packaging/Test-BundledNotices.ps1 -Path $env:ILC_RSP
 
       - name: 同梱する .NET ランタイムの版を確かめる
         # 自己完結版は利用者の PC のランタイム更新で直らないので、同梱する版を csproj の
         # BundledNetRuntimeVersion で明示している（SDK に任せると、SDK の出た時点の古いパッチが入る）。
-        # 発行物の Calendar.deps.json が実際にその版を同梱しているか、第三者通知の付録 A がその版のものかを確かめる。
+        # ランタイムは Calendar.exe の中に入るので、コンパイラに渡した入力（ILC_RSP）がその版かを確かめる。
+        # 第三者通知の付録 A がその版のものかは、上のステップが確かめている。
         # ランナーにより新しいパッチがあれば、上げ忘れとして警告する（止めはしない）。
         run: |
           [xml]$proj = Get-Content src/Calendar.App/Calendar.App.csproj
           $pinned = @($proj.Project.PropertyGroup.BundledNetRuntimeVersion | Where-Object { $_ })[0]
           if (-not $pinned) { throw 'Calendar.App.csproj から BundledNetRuntimeVersion を読めません' }
-          $deps = Get-Content (Join-Path $env:PUBLISH_DIR 'Calendar.deps.json') -Raw | ConvertFrom-Json
-          $packs = @($deps.libraries.PSObject.Properties.Name | Where-Object { $_ -like 'runtimepack.Microsoft.NETCore.App.Runtime.*' })
-          if ($packs.Count -ne 1) { throw "Calendar.deps.json に .NET のランタイムパックが 1 つではありません: $($packs -join ', ')" }
-          $bundled = $packs[0].Split('/')[1]
-          if ($bundled -ne $pinned) { throw "同梱された .NET ランタイムは $bundled で、指定した $pinned と違います" }
-          if (-not (Select-String -Path dist/THIRD-PARTY-NOTICES.txt -SimpleMatch "Microsoft.NETCore.App.Runtime.win-x64 $pinned" -Quiet)) {
-            throw "dist/THIRD-PARTY-NOTICES.txt の付録 A が .NET ランタイム $pinned のものではありません"
-          }
+          $bundled = @([regex]::Matches((Get-Content $env:ILC_RSP -Raw), '(?i)[\\/]microsoft\.netcore\.app\.runtime\.nativeaot\.win-x64[\\/]([^\\/]+)[\\/]') |
+            ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+          if ($bundled.Count -ne 1) { throw "コンパイラに渡した .NET ランタイムの版が 1 つではありません: '$($bundled -join ', ')'" }
+          if ($bundled[0] -ne $pinned) { throw "同梱された .NET ランタイムは $bundled で、指定した $pinned と違います" }
           $major = ([version]$pinned).Major
           $latest = dotnet --list-runtimes |
             Where-Object { $_ -match '^Microsoft\.NETCore\.App (\d+\.\d+\.\d+) ' } |
@@ -167,12 +259,10 @@ jobs:
           $root = $env:PUBLISH_DIR
           $required = @(
             'Calendar.exe',
-            'Calendar.dll',
-            'Calendar.Core.dll',
             'Calendar.pri',
             'App.xbf',
             'MainWindow.xbf',
-            'Microsoft.WinUI.dll',
+            'Microsoft.ui.xaml.dll',
             'Assets/calendar.ico',
             'Assets/calendar-mist.ico',
             'Assets/calendar-tray-black.ico',
@@ -186,14 +276,38 @@ jobs:
           $missing = $required | Where-Object { -not (Test-Path (Join-Path $root $_)) }
           if ($missing) { throw "発行物に必要なファイルがありません: $($missing -join ', ')" }
 
+          # Native AOT で発行できていれば、.NET のコードは Calendar.exe に入り、別の DLL やデバッグ情報は出ない。
+          # 出ていたら、設定が効いていないか、巨大な .pdb が混ざっている（Calendar.App.csproj の PublishAot）。
+          $unexpected = @(Get-ChildItem $root -Recurse -File |
+            Where-Object { $_.Extension -eq '.pdb' -or $_.Name -in 'Calendar.dll', 'Calendar.Core.dll', 'Calendar.deps.json', 'coreclr.dll' } |
+            ForEach-Object Name)
+          if ($unexpected) { throw "Native AOT の発行物に無いはずのファイルがあります: $($unexpected -join ', ')" }
+
+          # 言語別のファイルは、残すと決めた WinUI の文言だけのはず（Calendar.App.csproj の WinUiLanguages）。
+          # 足りなければ表示が欠け、増えていれば SDK の更新などで未確認のファイルが入っている。
+          $expectedLang = foreach ($lang in 'ja-JP', 'en-us', 'en-GB') {
+            "$lang/Microsoft.ui.xaml.dll.mui"
+            "$lang/Microsoft.UI.Xaml.Phone.dll.mui"
+          }
+          $rootPath = (Resolve-Path $root).Path
+          # *.resources.dll（.NET のサテライトアセンブリ）は言語のフォルダーに入る。直下にある同じ形の名前の
+          # DLL（Microsoft.Windows.ApplicationModel.Resources.dll）は別物なので数えない。
+          $actualLang = @(Get-ChildItem $root -Recurse -File |
+            ForEach-Object { [IO.Path]::GetRelativePath($rootPath, $_.FullName).Replace('\', '/') } |
+            Where-Object { $_ -like '*.mui' -or $_ -like '*/*.resources.dll' })
+          $langDiff = @(Compare-Object $expectedLang $actualLang | ForEach-Object {
+            "$($_.InputObject)（$(if ($_.SideIndicator -eq '<=') { '不足' } else { '想定外' })）" })
+          if ($langDiff) { throw "言語別のファイルが想定と違います（Calendar.App.csproj の WinUiLanguages）: $($langDiff -join ', ')" }
+
           $info = (Get-Item (Join-Path $root 'Calendar.exe')).VersionInfo
           $version = $info.ProductVersion -replace '[\s\x00]+$', ''
           if ($version -notmatch '^(\d+\.\d+\.\d+)(-[0-9A-Za-z.-]+)?$') { throw "Calendar.exe の製品バージョンを読めません: '$version'" }
           $numeric = $Matches[1]
           if ($version -like '0.0.0-*') { throw "版が $version になった。タグを取得できていない（fetch-depth）" }
 
-          if ('${{ github.event_name }}' -eq 'push' -and '${{ github.ref_type }}' -eq 'tag') {
-            $tag = '${{ github.ref_name }}'
+          # タグ名は環境変数から読む（式で埋め込むと、タグ名の中身がスクリプトとして解釈されうる）。
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_TYPE -eq 'tag') {
+            $tag = $env:GITHUB_REF_NAME
             if ($tag -ne "v$version") { throw "タグ $tag と発行した Calendar.exe の版 $version が一致しません" }
           } else {
             $tag = "v$version"
@@ -201,7 +315,6 @@ jobs:
           Write-Host "版: $version（タグ $tag）"
           "VERSION=$version" >> $env:GITHUB_ENV
           "NUMERIC_VERSION=$numeric" >> $env:GITHUB_ENV
-          "TAG=$tag" >> $env:GITHUB_ENV
 
           $expected = [ordered]@{
             FileVersion     = "$numeric.0"
@@ -218,6 +331,27 @@ jobs:
 
           $files = @(Get-ChildItem $root -Recurse -File)
           Write-Host ("発行物: {0} ファイル、{1:N1} MB" -f $files.Count, (($files | Measure-Object Length -Sum).Sum / 1MB))
+
+      - name: 使った版を記録
+        # 配布物をどの SDK・ランタイム・パッケージで作ったかを、後から調べられるように実行の概要へ残す。
+        # コンパイラに渡した入力（ILC_RSP）のパスから読む。ほかのパッケージの版は packages.lock.json にある。
+        run: |
+          $used = @([regex]::Matches((Get-Content $env:ILC_RSP -Raw), '(?i)[\\/]packages[\\/]([^\\/]+)[\\/](\d[^\\/]*)[\\/]') |
+            ForEach-Object { "$($_.Groups[1].Value)/$($_.Groups[2].Value)" } | Sort-Object -Unique)
+          if (-not $used) { throw "$env:ILC_RSP から使ったパッケージを読めません" }
+          $lines = @(
+            "### Calendar $env:VERSION に使った版"
+            ''
+            '| 種類 | 版 |'
+            '|---|---|'
+            "| コミット | $env:GITHUB_SHA |"
+            "| .NET SDK | $(dotnet --version) |"
+          ) + ($used | ForEach-Object {
+            $name, $version = $_.Split('/')
+            "| $name | $version |"
+          })
+          $lines | Write-Host
+          $lines | Add-Content -Encoding utf8 $env:GITHUB_STEP_SUMMARY
 
       - name: フルパッケージを作る
         # zip の直下に発行物を並べる（フォルダで包まない）。既存の配布物と同じ形。
@@ -264,6 +398,10 @@ jobs:
           if (($info.ProductName -replace '[\s\x00]+$', '') -ne 'Lo-Cal (Calendar App) (x64)') { throw "インストーラーの製品名が違います: '$($info.ProductName)'" }
           Write-Host ("{0}: {1:N1} MB" -f (Split-Path $setup -Leaf), ((Get-Item $setup).Length / 1MB))
 
+      - name: インストーラーの上書き更新を試す
+        # 旧版のファイル（言語別のファイルと、入れなくなった DLL など）の片付けが、成功時だけ、決めた場所だけに効くことを確かめる。
+        run: ./tests/Workflow/Test-InstallerUpgrade.ps1 -Setup "artifacts/Calendar-Setup-v$env:VERSION-win-x64.exe" -PublishDir $env:PUBLISH_DIR
+
       - name: 差分の基準を決める
         # 基準は「直前の版で配布したフル zip」。この版より前で最も新しい v* タグの Release から取る。
         # 発行し直したものを基準にすると、配布済みの中身と一致しないので使わない。
@@ -307,11 +445,27 @@ jobs:
           "BASE_VERSION=$baseVersion" >> $env:GITHUB_ENV
           "BASE_ZIP=artifacts/base/$asset" >> $env:GITHUB_ENV
 
+      - name: 旧版から消すファイルの一覧を確かめる
+        # 直前の版にあって今回は無いファイルは、インストーラーの上書き更新で消す（installer/obsolete-files.txt）。
+        # 書き漏れても古いファイルが残るだけで動作には影響しないので、リリースは止めずに警告する。
+        if: env.BASE_ZIP != ''
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $listed = @(Get-Content installer/obsolete-files.txt | ForEach-Object { $_.Trim().Replace('\', '/') })
+          $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $env:BASE_ZIP).Path)
+          try { $before = @($zip.Entries | Where-Object Name | ForEach-Object { $_.FullName.Replace('\', '/') }) } finally { $zip.Dispose() }
+          $unlisted = @($before | Where-Object {
+            $_ -notlike '*.mui' -and $_ -notin $listed -and -not (Test-Path -LiteralPath (Join-Path $env:PUBLISH_DIR $_)) })
+          if ($unlisted) {
+            Write-Host "::warning::$env:BASE_VERSION から消えたのに installer/obsolete-files.txt に無いファイルがあります: $($unlisted -join ', ')"
+          } else {
+            Write-Host "$env:BASE_VERSION から消えたファイルは、すべて installer/obsolete-files.txt にあります"
+          }
+
       - name: 差分パッケージを作る
         # 基準のフル zip と今回の発行物を、相対パスごとの SHA-256 で突き合わせ、
         # 内容が変わったファイルと新しいファイルだけを固める（tools/packaging/New-UpdatePackage.ps1）。
         # 消えたファイルが 1 件でもあれば作らない（zip では削除を表せず、古いファイルが残る。Spellbook と同じ規則）。
-        # .NET のランタイムのパッチが上がった回は版番号付きの DLL が入れ替わって削除が出るので、作らない回もある。
         # 作らなかったときも完全版の公開は止めない。
         if: env.BASE_ZIP != ''
         run: |
@@ -335,7 +489,8 @@ jobs:
           }
 
       - name: 成果物を保存
-        uses: actions/upload-artifact@v6
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Calendar-${{ env.VERSION }}
           # UPDATE-BASE.txt は差分 zip を作った回だけある（Release には載せない）
@@ -345,27 +500,102 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  release:
+    # Release を書き換えられるのはこのジョブだけ。v で始まるタグの push のときだけ走る。
+    # PR と main への push では publish ごと飛ばされ、
+    # 手動実行ではタグを選んでも走らない（試走のつもりで公開しないように）。
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: write
+
+    defaults:
+      run:
+        shell: pwsh
+
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.publish.outputs.version }}
+      BASE_VERSION: ${{ needs.publish.outputs.base_version }}
+      UPDATE_SKIPPED: ${{ needs.publish.outputs.update_skipped }}
+
+    steps:
+      # checkout はしない。リポジトリのコードをこの権限で動かさないため。
+      - name: 成果物の ID を確かめる
+        # download-artifact は、ID が空だとこの実行の成果物を全部取ってくる。
+        # publish の出力が欠けたときにそうならないよう、受け取る前に止める。
+        env:
+          ARTIFACT_ID: ${{ needs.publish.outputs.artifact_id }}
+        run: |
+          if ($env:ARTIFACT_ID -notmatch '\A[1-9][0-9]*\z') { throw "成果物の ID が正の整数 1 つではありません: '$env:ARTIFACT_ID'" }
+
+      - name: 検証済みの成果物を受け取る
+        # この実行の publish が置いたものを ID で指定する。中身のハッシュが、置いたときのものと
+        # 違えば止まる（digest-mismatch の既定も error だが、頼っているので明示する）。
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.publish.outputs.artifact_id }}
+          path: artifacts
+          merge-multiple: true
+          digest-mismatch: error
+
+      - name: 添付するファイルを確かめる
+        # artifacts/ の中身が、決まったファイルだけ（直下、大文字小文字も一致）でなければ公開しない。
+        # インストーラーとフル zip は必須。差分 zip と控え（UPDATE-BASE.txt）は、publish が作った回だけ。
+        # 確かめたファイルの一覧を RELEASE_FILES で次のステップに渡し、添付はその一覧だけから行う。
+        # このステップと上の「成果物の ID を確かめる」のテストは tests/Workflow/Test-ReleaseJob.ps1。
+        run: |
+          if ($env:TAG -cne "v$env:VERSION") { throw "タグ $env:TAG と成果物の版 $env:VERSION が一致しません" }
+          $files = @("Calendar-Setup-v$env:VERSION-win-x64.exe", "Calendar-v$env:VERSION-win-x64.zip")
+          $expected = $files
+          # 基準の版があり、作らなかった理由が無ければ、publish は差分 zip を作っている。
+          if ($env:BASE_VERSION -and -not $env:UPDATE_SKIPPED) {
+            $files += "Calendar-Update-v$env:VERSION-win-x64.zip"
+            $expected = $files + 'UPDATE-BASE.txt'
+          }
+          # フォルダも数えるので、サブフォルダに紛れたものは相対パスの違いで必ず引っかかる。
+          $root = (Resolve-Path artifacts).Path
+          $actual = @(Get-ChildItem $root -Recurse -Force | ForEach-Object { [IO.Path]::GetRelativePath($root, $_.FullName).Replace('\', '/') })
+          if (Compare-Object $expected $actual -CaseSensitive) {
+            throw "成果物が想定と違います。想定: $($expected -join ', ') / 実際: $($actual -join ', ')"
+          }
+          $files | ForEach-Object { Write-Host "$((Get-FileHash "artifacts/$_" -Algorithm SHA256).Hash)  $_" }
+          "RELEASE_FILES=$(ConvertTo-Json $files -Compress)" >> $env:GITHUB_ENV
+
       - name: Release を作る
-        # タグの push のときだけ。手動実行ではタグを選んでも作らない（試走のつもりで公開しないように）。
         # 本文の「変更点」は注釈付きタグのメッセージから取る
         # （git tag -a v0.9.0 -m "..."）。メッセージが無ければ、GitHub が前の版からの
         # PR とコミットで作る一覧（--generate-notes）を本文の後ろに付ける。
-        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $existing = gh release view $env:TAG --repo '${{ github.repository }}' --json isDraft 2>$null
+          $repo = $env:GITHUB_REPOSITORY
+          $files = @(ConvertFrom-Json "$env:RELEASE_FILES")
+          if (-not $files) { throw '添付するファイルの一覧が渡されていません' }
+          $existing = gh release view $env:TAG --repo $repo --json isDraft 2>$null
           if ($LASTEXITCODE -eq 0) { throw "$env:TAG の Release は既にあります。消してからタグを打ち直してください" }
 
-          # checkout は注釈付きタグを軽量タグとして取ってくることがあるので、タグを取り直してから読む。
-          git fetch --force origin "refs/tags/$($env:TAG):refs/tags/$($env:TAG)"
-          $message = git tag --list $env:TAG --format='%(contents:body)'
-          $subject = git tag --list $env:TAG --format='%(contents:subject)'
-          $type = git cat-file -t $env:TAG
-          $changes = if ($type -eq 'tag') { (@($subject) + @($message) | Where-Object { $_ }) -join "`n" } else { '' }
+          # タグは API で読む（checkout をしないため）。注釈付きタグならメッセージもここで取れる。
+          $ref = gh api "repos/$repo/git/ref/tags/$env:TAG" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "タグ $env:TAG を読めません" }
+          $commit = $ref.object.sha
+          $changes = ''
+          if ($ref.object.type -eq 'tag') {
+            $annotated = gh api "repos/$repo/git/tags/$($ref.object.sha)" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw "タグ $env:TAG のメッセージを読めません" }
+            $commit = $annotated.object.sha
+            # 署名付きタグでは、メッセージの後ろに署名が付いてくることがある。本文には載せない。
+            $message = $annotated.message -replace '(?s)-----BEGIN (PGP|SSH) SIGNATURE-----.*', ''
+            $changes = @($message -split '\r?\n' | Where-Object { $_ }) -join "`n"
+          }
+          # 実行中にタグが別のコミットへ付け替えられていたら、成果物とタグの中身が食い違う。
+          if ($commit -ne $env:GITHUB_SHA) { throw "タグ $env:TAG の指すコミット $commit が、発行したコミット $env:GITHUB_SHA と違います" }
           $generate = -not $changes.Trim()
 
-          $update = if (Test-Path "artifacts/Calendar-Update-v$env:VERSION-win-x64.zip") {
+          $update = if ($files -contains "Calendar-Update-v$env:VERSION-win-x64.zip") {
             "| ``Calendar-Update-v$env:VERSION-win-x64.zip`` | $env:BASE_VERSION のフルパッケージ（zip）を展開したフォルダへ上書きする差分。インストーラー版の環境と $env:BASE_VERSION 以外の版には使えません |"
           } else { $null }
 
@@ -386,12 +616,12 @@ jobs:
             $body += 'この版には差分パッケージがありません。フルパッケージかインストーラー版をお使いください。'
             Write-Host "差分 zip なしで公開します: $env:UPDATE_SKIPPED"
           }
-          $body -join "`n" | Set-Content -Encoding utf8 artifacts/release-notes.md
+          $body -join "`n" | Set-Content -Encoding utf8 release-notes.md
 
-          $notesArgs = @('--notes-file', 'artifacts/release-notes.md')
+          $notesArgs = @('--notes-file', 'release-notes.md')
           if ($generate) { $notesArgs += '--generate-notes' }
-          gh release create $env:TAG (Get-ChildItem artifacts/Calendar-* | ForEach-Object FullName) `
-            --repo '${{ github.repository }}' `
+          gh release create $env:TAG ($files | ForEach-Object { "artifacts/$_" }) `
+            --repo $repo `
             --verify-tag `
             --title "Calendar $env:VERSION" `
             @notesArgs

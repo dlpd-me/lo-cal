@@ -84,7 +84,7 @@ public sealed class CalendarRow
 /// 色を選ぶ編集行の共通部分。パレットからの選択に加えて、
 /// カラーピッカーで指定した任意の色も候補の先頭に持てるようにする。
 /// </summary>
-public abstract class ColorRuleRow : INotifyPropertyChanged
+public abstract partial class ColorRuleRow : INotifyPropertyChanged
 {
     private int _colorIndex;
 
@@ -100,12 +100,14 @@ public abstract class ColorRuleRow : INotifyPropertyChanged
         get => _colorIndex;
         set
         {
-            if (_colorIndex == value)
+            // 行を作り直すと、使い回された ComboBox が候補の差し替えで -1 を書き戻す。
+            var index = ListSelection.Accept(_colorIndex, value);
+            if (_colorIndex == index)
             {
                 return;
             }
 
-            _colorIndex = value;
+            _colorIndex = index;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ColorIndex)));
         }
     }
@@ -138,15 +140,17 @@ public abstract class ColorRuleRow : INotifyPropertyChanged
             }
         }
 
-        // 候補の入れ替えで ComboBox 側が -1 を書き戻すため、必ず通知が飛ぶようにする。
+        // 候補の入れ替えで ComboBox の選択が外れているため、同じ位置でも必ず通知が飛ぶようにする。
         _colorIndex = -1;
         ColorIndex = index;
     }
 }
 
 /// <summary>キーワード色分けの編集行。</summary>
-public sealed class KeywordRuleRow : ColorRuleRow
+public sealed partial class KeywordRuleRow : ColorRuleRow
 {
+    private int _matchIndex;
+
     public KeywordRuleRow()
         : this(null)
     {
@@ -159,7 +163,11 @@ public sealed class KeywordRuleRow : ColorRuleRow
 
     public string Keyword { get; set; } = string.Empty;
 
-    public int MatchIndex { get; set; }
+    public int MatchIndex
+    {
+        get => _matchIndex;
+        set => _matchIndex = ListSelection.Accept(_matchIndex, value);
+    }
 
     public IReadOnlyList<string> MatchOptions { get; } = new[] { "含む", "で始まる", "で終わる" };
 
@@ -188,7 +196,7 @@ public sealed class KeywordRuleRow : ColorRuleRow
 }
 
 /// <summary>カテゴリ色分けの編集行。</summary>
-public sealed class CategoryRuleRow : ColorRuleRow
+public sealed partial class CategoryRuleRow : ColorRuleRow
 {
     public CategoryRuleRow()
         : this(null)

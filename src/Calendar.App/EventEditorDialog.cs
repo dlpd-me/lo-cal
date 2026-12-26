@@ -34,7 +34,6 @@ internal sealed class EventEditorDialog
     };
     private readonly TextBlock _errorText = new()
     {
-        Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCriticalBrush"],
         TextWrapping = TextWrapping.Wrap,
         Visibility = Visibility.Collapsed,
     };
@@ -65,6 +64,11 @@ internal sealed class EventEditorDialog
 
     private async Task<bool> ShowCoreAsync(XamlRoot xamlRoot)
     {
+        if (xamlRoot.Content is FrameworkElement owner)
+        {
+            _errorText.Foreground = App.ThemeBrush(owner, ThemeColor.Critical, App.Calendar.ColorPreset);
+        }
+
         var dialog = new ContentDialog
         {
             XamlRoot = xamlRoot,

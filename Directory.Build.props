@@ -13,8 +13,38 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- ビルド時にだけ使い、依存として外へ出さない。 -->
-    <PackageReference Include="MinVer" Version="8.0.0" PrivateAssets="all" />
+    <PackageReference Include="MinVer" PrivateAssets="all" />
   </ItemGroup>
+
+  <!--
+    推移的なものを含めて、解決したパッケージの版とハッシュを packages.lock.json に固定する。
+    CI は環境変数 RestoreLockedMode でロックどおりの復元だけを許す（ここに書くと手元で
+    ロックを更新できない）。脆弱性の情報は、復元のたびに推移的な依存まで調べて警告する（NU1901〜NU1904）。
+  -->
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <NuGetAuditLevel>low</NuGetAuditLevel>
+  </PropertyGroup>
+
+  <!--
+    トリミングと Native AOT の道具（SDK が暗黙に参照する Microsoft.NET.ILLink.Tasks と Microsoft.DotNet.ILCompiler）の版。
+    SDK に任せると SDK のパッチごとに変わり、ロックと食い違って CI が止まるので明示する。
+    各プロジェクトの KnownILLinkPack と KnownILCompilerPack が使う。
+    BundledNetRuntimeVersion（Calendar.App.csproj）を上げるときに揃え、packages.lock.json も更新する。
+  -->
+  <PropertyGroup>
+    <TrimmingToolVersion>10.0.16</TrimmingToolVersion>
+  </PropertyGroup>
+
+  <!--
+    Windows 以外でも Calendar.App の復元を通す（無いと NETSDK1100 で止まる）。アプリのビルドは Windows だけ。
+    GitHub が脆弱性の通知のために依存関係を調べる処理（Automatic dependency submission）は、Linux で復元する。
+  -->
+  <PropertyGroup Condition="'$(OS)' != 'Windows_NT'">
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
 
   <!--
     exe / dll のプロパティ「詳細」タブに出るファイル情報。

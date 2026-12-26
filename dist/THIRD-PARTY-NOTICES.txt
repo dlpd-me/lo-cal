@@ -12,7 +12,7 @@ Copyright (c) .NET Foundation and Contributors
 License: MIT
 https://github.com/dotnet/runtime/blob/main/LICENSE.TXT
 
-自己完結型の配布のため、.NET ランタイムを同梱しています。
+自己完結型の配布のため、.NET ランタイムを Calendar.exe に組み込んでいます。
 以下も含みます。
   System.Text.Encoding.CodePages
 
@@ -69,7 +69,7 @@ SOFTWARE.
 
 ========================================================================
 付録 A: .NET Runtime の THIRD-PARTY-NOTICES.TXT（原文）
-出典: NuGet パッケージ Microsoft.NETCore.App.Runtime.win-x64 10.0.16
+出典: NuGet パッケージ Microsoft.NETCore.App.Runtime.NativeAOT.win-x64 10.0.16
 ========================================================================
 
 .NET Runtime uses third-party libraries or other resources that may be

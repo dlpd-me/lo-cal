@@ -1,0 +1,30 @@
+<Project>
+
+  <!--
+    NuGet パッケージの版はここだけに書く（各プロジェクトの PackageReference には Version を書かない）。
+    版を変えたら `dotnet restore Calendar.sln` で packages.lock.json も更新し、一緒にコミットする。
+    CI はロックと食い違う復元を NU1004 で止める。
+  -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- アプリに同梱する。版を上げたら dist/ の使用許諾条件と NOTICE も差し替える（CI が確かめる）。 -->
+    <PackageVersion Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- ビルドにだけ使う。 -->
+    <PackageVersion Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+    <PackageVersion Include="MinVer" Version="8.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- テストにだけ使う。 -->
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
+  </ItemGroup>
+
+</Project>

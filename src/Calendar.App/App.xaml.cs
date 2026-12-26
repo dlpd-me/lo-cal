@@ -186,8 +186,12 @@ public partial class App : Application
         }
 
         // 後から結合した辞書が優先される。
-        _presetOverrides = overrides;
-        Current.Resources.MergedDictionaries.Add(overrides);
+        // テーマ別の辞書に入れ、ハイコントラストには空の辞書を置く。明暗を問わない辞書に入れると、
+        // ハイコントラストでも専用の色よりプリセットの色が優先される。ライトは Default を使う。
+        _presetOverrides = new ResourceDictionary();
+        _presetOverrides.ThemeDictionaries["Default"] = overrides;
+        _presetOverrides.ThemeDictionaries["HighContrast"] = new ResourceDictionary();
+        Current.Resources.MergedDictionaries.Add(_presetOverrides);
     }
 
     /// <summary>
@@ -201,7 +205,8 @@ public partial class App : Application
         // App.xaml で決めたスタイル。プリセットから Windows 標準へ戻すときに使う。
         _standardTextBoxStyle ??= (Style)Current.Resources[typeof(TextBox)];
 
-        if (PlaceholderColors.Resolve(preset) is not { } hex)
+        // ハイコントラストでは、専用の色を持つ App.xaml のスタイルを使う。
+        if (Accessibility.HighContrast || PlaceholderColors.Resolve(preset) is not { } hex)
         {
             Current.Resources[typeof(TextBox)] = _standardTextBoxStyle;
             return;
@@ -217,6 +222,26 @@ public partial class App : Application
     private static ResourceDictionary? _presetOverrides;
 
     private static Style? _standardTextBoxStyle;
+
+    private static readonly Windows.UI.ViewManagement.AccessibilitySettings Accessibility = new();
+
+    /// <summary>
+    /// コードから描く部分のブラシを、<paramref name="element"/> の明暗に合わせて作る。
+    /// <c>Current.Resources</c> から直接取ると Windows の明暗の色になるため、必ずこちらを使う（<see cref="ThemeColors"/>）。
+    /// </summary>
+    internal static Brush ThemeBrush(FrameworkElement element, ThemeColor color, ColorPreset preset)
+    {
+        if (Accessibility.HighContrast)
+        {
+            return (Brush)Current.Resources[ThemeColors.BrushKey(color)];
+        }
+
+        var dark = element.ActualTheme == ElementTheme.Dark;
+        return new SolidColorBrush(ThemeColors.Resolve(color, preset, dark) is { } hex
+            ? MainWindow.ParseColor(hex)
+            : (Color)Current.Resources[ThemeColors.AccentResourceKey(dark)]);
+    }
+
     /// <summary>同じ色のブラシを複数のキーへ登録する。</summary>
     private static void SetBrush(ResourceDictionary target, Color color, params string[] keys)
     {

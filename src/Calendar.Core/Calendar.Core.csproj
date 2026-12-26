@@ -7,8 +7,20 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
+    <!-- トリミングと Native AOT に対応していることを示し、対応できない書き方をビルド時に警告させる。 -->
+    <IsAotCompatible>true</IsAotCompatible>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <!--
+      アプリの発行（-r win-x64）では、復元に使う RID がこのプロジェクトにも渡る。packages.lock.json に
+      RID が載っていないとロックどおりの復元が NU1004 で止まるので、Calendar.App と同じものを書いておく。
+    -->
+    <RuntimeIdentifiers>win-x86;win-x64;win-arm64</RuntimeIdentifiers>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 版は Directory.Build.props の TrimmingToolVersion で決める。 -->
+    <KnownILLinkPack Update="Microsoft.NET.ILLink.Tasks" ILLinkPackVersion="$(TrimmingToolVersion)" />
+  </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Calendar.Core.Tests" />

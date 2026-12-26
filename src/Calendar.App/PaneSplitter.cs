@@ -12,7 +12,7 @@ namespace Calendar.App;
 /// WinUI3 には GridSplitter が無いため、依存を増やさず最小限の実装を持つ。
 /// ドラッグ量を <see cref="Target"/> 列の幅へ反映する（対象は右側の列を想定）。
 /// </summary>
-public sealed class PaneSplitter : Grid
+public sealed partial class PaneSplitter : Grid
 {
     /// <summary>非ホバー時。透明でもヒットテストは行われる。</summary>
     private static readonly SolidColorBrush Idle = new(Color.FromArgb(0, 0, 0, 0));

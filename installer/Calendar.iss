@@ -107,6 +107,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
+; 旧版から消すファイルの一覧。インストール先には置かず、DeleteObsoleteFiles が読む。
+Source: "obsolete-files.txt"; Flags: dontcopy
 ; 同梱文書は dist/ を正とする（LICENSE だけはリポジトリ直下）。Spellbook と同じ。
 ; 発行フォルダ側に既にコピーされていてもそちらは除外し、二重登録にならないようにする。
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "README.txt,THIRD-PARTY-NOTICES.txt,LICENSE.txt,WindowsAppSDK-LICENSE.txt,WindowsAppSDK-NOTICE.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -137,6 +139,151 @@ const
   StartupRunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   StartupApprovedKey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run';
   StartupValueName = 'Lo-Cal';
+  ReparsePointAttribute = $400;
+  { [Setup] の AppId に _is1 を付けたもの。Inno Setup がインストール先を記録するキー。 }
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{B7C1F2A4-6D51-4F0B-9E2C-3A5D8E7F1C90}_is1';
+
+var
+  UpgradingOwnInstall: Boolean;
+
+{ リンク（ジャンクションなど）ではない、ふつうのフォルダーか。 }
+function IsPlainDirectory(Dir: String): Boolean;
+var
+  FindRec: TFindRec;
+begin
+  Result := False;
+  if FindFirst(Dir, FindRec) then
+  begin
+    Result := (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and
+      (FindRec.Attributes and ReparsePointAttribute = 0);
+    FindClose(FindRec);
+  end;
+end;
+
+{ 旧版（0.9.2 まで）が入れていて、今は入れない WinUI の言語のフォルダー名。カンマで終わる。
+  今も入れる言語（Calendar.App.csproj の WinUiLanguages）は書かない。 }
+function OldWinUiLanguages: String;
+begin
+  Result :=
+    'af-ZA,am-ET,ar-SA,as-IN,az-Latn-AZ,bg-BG,bn-IN,bs-Latn-BA,ca-ES,ca-Es-VALENCIA,cs-CZ,' +
+    'cy-GB,da-DK,de-DE,el-GR,es-ES,es-MX,et-EE,eu-ES,fa-IR,fi-FI,fil-PH,fr-CA,fr-FR,ga-IE,' +
+    'gd-gb,gl-ES,gu-IN,he-IL,hi-IN,hr-HR,hu-HU,hy-AM,id-ID,is-IS,it-IT,ka-GE,kk-KZ,km-KH,' +
+    'kn-IN,ko-KR,kok-IN,lb-LU,lo-LA,lt-LT,lv-LV,mi-NZ,mk-MK,ml-IN,mr-IN,ms-MY,mt-MT,nb-NO,' +
+    'ne-NP,nl-NL,nn-NO,or-IN,pa-IN,pl-PL,pt-BR,pt-PT,quz-PE,ro-RO,ru-RU,sk-SK,sl-SI,sq-AL,' +
+    'sr-Cyrl-BA,sr-Cyrl-RS,sr-Latn-RS,sv-SE,ta-IN,te-IN,th-TH,tr-TR,tt-RU,ug-CN,uk-UA,ur-PK,' +
+    'uz-Latn-UZ,vi-VN,zh-CN,zh-TW,';
+end;
+
+procedure DeleteOldWinUiFile(FileName: String);
+begin
+  if FileExists(FileName) and not DeleteFile(FileName) then
+    Log('旧版の言語別ファイルを消せなかった（動作には影響しない）: ' + FileName);
+end;
+
+{ 旧版が入れた言語別の文言を消す。Inno Setup は新しい版に無いファイルを残すため。
+  消すのは、上の一覧のフォルダーにある 2 種類のファイルだけ。リンク（ジャンクションなど）の先は
+  旧版が入れたものではないので触らない。フォルダーは空のときだけ消える（RemoveDir は空でなければ消さない）。 }
+procedure DeleteOldWinUiLanguages;
+var
+  Rest, Dir: String;
+  P: Integer;
+begin
+  Rest := OldWinUiLanguages;
+  P := Pos(',', Rest);
+  while P > 0 do
+  begin
+    Dir := ExpandConstant('{app}\') + Copy(Rest, 1, P - 1);
+    Delete(Rest, 1, P);
+    P := Pos(',', Rest);
+
+    if IsPlainDirectory(Dir) then
+    begin
+      DeleteOldWinUiFile(Dir + '\Microsoft.ui.xaml.dll.mui');
+      DeleteOldWinUiFile(Dir + '\Microsoft.UI.Xaml.Phone.dll.mui');
+      RemoveDir(Dir);
+    end;
+  end;
+end;
+
+{ 旧版が入れていて今は入れないファイル（Native AOT で exe にまとまった DLL など）を消す。
+  消すのは obsolete-files.txt に書いたファイルだけ。リンクのフォルダーの先は触らず、フォルダーは空のときだけ消える。 }
+procedure DeleteObsoleteFiles;
+var
+  Lines: TArrayOfString;
+  I: Integer;
+  Name, FileName, SubDir: String;
+begin
+  try
+    ExtractTemporaryFile('obsolete-files.txt');
+  except
+    Log('旧版のファイルの一覧を取り出せなかった（動作には影響しない）: ' + GetExceptionMessage);
+    exit;
+  end;
+  if not LoadStringsFromFile(ExpandConstant('{tmp}\obsolete-files.txt'), Lines) then
+  begin
+    Log('旧版のファイルの一覧を読めなかった（動作には影響しない）');
+    exit;
+  end;
+
+  for I := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    Name := Trim(Lines[I]);
+    if (Name = '') or (Pos(';', Name) > 0) or (Pos('..', Name) > 0) or (Pos(':', Name) > 0) then
+      continue;
+
+    FileName := ExpandConstant('{app}\') + Name;
+    SubDir := '';
+    if Pos('\', Name) > 0 then
+      SubDir := ExtractFileDir(FileName);
+
+    if (SubDir = '') or IsPlainDirectory(SubDir) then
+    begin
+      if FileExists(FileName) and not DeleteFile(FileName) then
+        Log('旧版のファイルを消せなかった（動作には影響しない）: ' + FileName);
+      if SubDir <> '' then
+        RemoveDir(SubDir);
+    end;
+  end;
+end;
+
+{ インストール先が、このインストーラーで入れた旧版の Lo-Cal か。
+  片付けるファイルには System.*.dll のようにほかの .NET アプリも使う名前があるので、名前だけでは消さない。
+  Lo-Cal の登録（AppId）が同じフォルダーを指し、旧版の本体とアンインストーラーが実際にあるときだけ真。
+  本体は、どの版にもあるファイルで見分ける。Calendar.dll と Calendar.Core.dll は、Native AOT の版には無い。
+  版は比べない。途中で失敗した更新の再試行では、登録と exe の版が食い違うことがあるため。 }
+function IsOwnInstall: Boolean;
+var
+  Dir, Registered, Uninstaller: String;
+begin
+  Dir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  Result :=
+    RegQueryStringValue(HKA, UninstallKey, 'Inno Setup: App Path', Registered) and
+    (CompareText(RemoveBackslashUnlessRoot(Registered), Dir) = 0) and
+    RegQueryStringValue(HKA, UninstallKey, 'UninstallString', Uninstaller) and
+    (CompareText(ExtractFileDir(RemoveQuotes(Uninstaller)), Dir) = 0) and
+    FileExists(RemoveQuotes(Uninstaller)) and
+    FileExists(Dir + '\{#AppExeName}') and
+    FileExists(Dir + '\Calendar.pri') and
+    FileExists(Dir + '\MainWindow.xbf');
+end;
+
+{ 旧版かどうかは、ファイルと登録を書き換える前（ssInstall）に確かめる。
+  片付けは、新しいファイルを入れ終えてから行う。途中で失敗・中止したときは ssPostInstall に来ないので、
+  旧版のファイルは残る（ここで消したものは、Inno Setup のロールバックでは戻らない）。 }
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+  begin
+    UpgradingOwnInstall := IsOwnInstall;
+    if not UpgradingOwnInstall then
+      Log('旧版の Lo-Cal のインストール先と確認できないので、旧版のファイルは片付けない');
+  end
+  else if (CurStep = ssPostInstall) and UpgradingOwnInstall then
+  begin
+    DeleteOldWinUiLanguages;
+    DeleteObsoleteFiles;
+  end;
+end;
 
 { 登録されたコマンドラインから exe のパスを取り出す（引用符で囲まれていれば外す）。 }
 function StartupExePath(Command: String): String;

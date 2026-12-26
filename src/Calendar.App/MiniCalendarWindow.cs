@@ -16,7 +16,7 @@ namespace Calendar.App;
 /// 常駐中のメモリを抑えるため、開くたびに作り、フォーカスを失ったら閉じて破棄する。
 /// 予定を載せるのは今月だけで、ほかの月へ切り替えたら祝日だけを載せる（<see cref="MiniCalendarMonth"/>）。
 /// </summary>
-internal sealed class MiniCalendarWindow : Window
+internal sealed partial class MiniCalendarWindow : Window
 {
     /// <summary>ウィンドウの幅と、月表示の部分（見出し・曜日・日付のグリッド）の高さ（論理ピクセル）。</summary>
     public const int LogicalWidth = 500;
@@ -71,7 +71,6 @@ internal sealed class MiniCalendarWindow : Window
         _colors = service.CreateColorResolver();
         Title = "Calendar";
 
-        _root.Background = (Brush)Application.Current.Resources["ApplicationPageBackgroundThemeBrush"];
         _root.RequestedTheme = _preset.Base switch
         {
             PresetBase.Light => ElementTheme.Light,
@@ -83,6 +82,8 @@ internal sealed class MiniCalendarWindow : Window
                 _ => ElementTheme.Default,
             },
         };
+        // 明暗を決めてから取る（背景もその明暗の色にするため）。
+        _root.Background = App.ThemeBrush(_root, ThemeColor.Background, _preset);
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -108,6 +109,12 @@ internal sealed class MiniCalendarWindow : Window
             {
                 CloseOnce();
             }
+        };
+        // 開いている間に Windows の明暗が変わったら、コードで決めた背景と日付の色も取り直す。
+        _root.ActualThemeChanged += (_, _) =>
+        {
+            _root.Background = App.ThemeBrush(_root, ThemeColor.Background, _preset);
+            Render();
         };
         Content = _root;
 
@@ -373,7 +380,7 @@ internal sealed class MiniCalendarWindow : Window
             Child = panel,
             Padding = new Thickness(2),
             BorderThickness = new Thickness(0.5),
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            BorderBrush = App.ThemeBrush(_root, ThemeColor.Stroke, _preset),
             Background = holiday is not null
                 ? new SolidColorBrush(Color.FromArgb(20, ParseOr(_preset.Sunday).R, ParseOr(_preset.Sunday).G,
                     ParseOr(_preset.Sunday).B))
@@ -496,12 +503,10 @@ internal sealed class MiniCalendarWindow : Window
 
         return dayOfWeek == 6
             ? new SolidColorBrush(ParseOr(_preset.Saturday))
-            : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+            : App.ThemeBrush(_root, ThemeColor.Text, _preset);
     }
 
-    private Brush AccentBrush() => _preset.Accent is null
-        ? (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"]
-        : new SolidColorBrush(MainWindow.ParseColor(_preset.Accent));
+    private Brush AccentBrush() => App.ThemeBrush(_root, ThemeColor.Accent, _preset);
 
     private static Color ParseOr(string? hex) => MainWindow.ParseColor(hex ?? "#C42B1C");
 

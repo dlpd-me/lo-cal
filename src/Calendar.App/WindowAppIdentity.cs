@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 using Calendar.Core.Services;
 
 namespace Calendar.App;
@@ -17,7 +18,7 @@ namespace Calendar.App;
 /// そこで ID をアイコンごとに分け（<see cref="AppIconOption.AppUserModelId"/>）、切り替えたら ID ごと付け替える。
 /// ID が変わるとタスクバーはボタンを登録し直し、新しい ID に合うアイコンを読む。
 /// </summary>
-internal static class WindowAppIdentity
+internal static partial class WindowAppIdentity
 {
     private static readonly Guid AppUserModelFormat = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
     private static readonly PropertyKey RelaunchCommandKey = new(AppUserModelFormat, 2);
@@ -85,7 +86,7 @@ internal static class WindowAppIdentity
             }
             finally
             {
-                Marshal.ReleaseComObject(store);
+                ((ComObject)(object)store).FinalRelease();
             }
         }
         catch (Exception)
@@ -108,7 +109,7 @@ internal static class WindowAppIdentity
     }
 
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
-    private readonly struct PropertyKey(Guid formatId, uint propertyId)
+    internal readonly struct PropertyKey(Guid formatId, uint propertyId)
     {
         public readonly Guid FormatId = formatId;
         public readonly uint PropertyId = propertyId;
@@ -116,7 +117,7 @@ internal static class WindowAppIdentity
 
     /// <summary>PROPVARIANT（x64 で 24 バイト）。文字列（VT_LPWSTR）だけを使う。</summary>
     [StructLayout(LayoutKind.Sequential)]
-    private struct PropVariant
+    internal struct PropVariant
     {
         public ushort vt;
         public ushort reserved1;
@@ -126,10 +127,12 @@ internal static class WindowAppIdentity
         public IntPtr padding;
     }
 
-    [ComImport]
+    /// <summary>
+    /// トリミングした発行物では、実行時に組み立てる COM 相互運用（ComImport）が使えないため、ソース生成を使う。
+    /// </summary>
+    [GeneratedComInterface]
     [Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IPropertyStore
+    internal partial interface IPropertyStore
     {
         void GetCount(out uint count);
 
@@ -142,9 +145,11 @@ internal static class WindowAppIdentity
         void Commit();
     }
 
-    [DllImport("shell32.dll")]
-    private static extern int SHGetPropertyStoreForWindow(
-        IntPtr hwnd, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore? store);
+    [LibraryImport("shell32.dll")]
+    private static partial int SHGetPropertyStoreForWindow(
+        IntPtr hwnd, ref Guid iid,
+        // 使い終わったらすぐ解放できるよう、共有しない実体で受け取る。
+        [MarshalUsing(typeof(UniqueComInterfaceMarshaller<IPropertyStore>))] out IPropertyStore? store);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
     private static extern void SetCurrentProcessExplicitAppUserModelID(string appId);

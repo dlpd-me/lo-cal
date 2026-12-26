@@ -23,7 +23,27 @@
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <!-- プロパティ「詳細」タブの「ファイルの説明」。タスクマネージャーのプロセス名にも使われる。 -->
     <AssemblyTitle>Calendar</AssemblyTitle>
+    <!-- COM 相互運用のソース生成（WindowAppIdentity.cs）が unsafe コードを出すため。 -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!--
+      発行のとき、.NET のコードをネイティブの exe 1 つにコンパイルする（Native AOT）。使っていないコードを削る
+      トリミングも含む。リンクに Visual Studio の C++ のツールが要る。効くのは発行だけだが、使えない機能
+      （リフレクションによる JSON 変換・実行時の COM 相互運用・実行時のコード生成）は開発ビルドでも無効になり、
+      使うとビルド時の警告か実行時の失敗で気づける。
+    -->
+    <PublishAot>true</PublishAot>
+    <!--
+      exe のデバッグ情報（約 50MB の .pdb）を発行物に入れない。例外の記録に出る型とメソッドの名前は、無くても残る。
+    -->
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
   </PropertyGroup>
+
+  <!-- 参照先（Calendar.Core）の .pdb は上の指定では外れないので、一覧から除く。 -->
+  <Target Name="RemoveSymbolsFromPublish" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
 
   <!--
     製品名に動作環境を付ける（例: Lo-Cal (Calendar App) (x64)）。
@@ -73,14 +93,21 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 版は Directory.Build.props の TrimmingToolVersion で決める。 -->
+    <KnownILLinkPack Update="Microsoft.NET.ILLink.Tasks" ILLinkPackVersion="$(TrimmingToolVersion)" />
+    <!-- Native AOT のコンパイラ。上と同じ版にする。 -->
+    <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler" ILCompilerPackVersion="$(TrimmingToolVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!--
       Windows App SDK はまとめ役のパッケージ（Microsoft.WindowsAppSDK）ではなく、WinUI の部品だけを参照する。
       2.x のまとめ役は AI・機械学習（ONNX Runtime・DirectML）の部品まで引き込み、自己完結の発行物に
       それらの DLL と別の使用許諾条件が入るため。WinUI は Base・Foundation・InteractiveExperiences を引き込む。
       版を上げたら dist/ の使用許諾条件と NOTICE も差し替える（差し替え忘れは CI が版の食い違いで止める）。
     -->
-    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
-    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" />
   </ItemGroup>
 
   <ItemGroup>
@@ -101,6 +128,33 @@
         <RelativePath>%(Filename)%(Extension)</RelativePath>
         <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+
+  <!--
+    配布物に入れる WinUI の言語別の文言（{言語}\*.dll.mui）。Windows App SDK は 86 言語分を発行物に入れるので、
+    ここに挙げた言語だけを残す。en-us は外さない（合う言語が無いときの代替として DLL が en-US を指定している）。
+    外すのは中身を確かめた 2 種類のファイルだけで、ほかの言語別ファイルが増えたら残る（CI が気付いて止める）。
+    言語を変えるときは ci.yml の「発行物を検証」の一覧も直す。空にすると全言語を入れる。
+  -->
+  <PropertyGroup>
+    <WinUiLanguages>ja-JP;en-us;en-GB</WinUiLanguages>
+  </PropertyGroup>
+  <Target Name="TrimWinUiLanguagesFromPublish"
+          AfterTargets="ComputeResolvedFilesToPublishList"
+          Condition="'$(WinUiLanguages)' != ''">
+    <ItemGroup>
+      <_WinUiMui Include="@(ResolvedFileToPublish)"
+                 Condition="'%(Filename)%(Extension)' == 'Microsoft.ui.xaml.dll.mui' OR '%(Filename)%(Extension)' == 'Microsoft.UI.Xaml.Phone.dll.mui'" />
+      <_WinUiMui Update="@(_WinUiMui)">
+        <MuiLanguage>$([System.IO.Path]::GetDirectoryName('%(RelativePath)'))</MuiLanguage>
+      </_WinUiMui>
+      <_WinUiLanguage Include="$(WinUiLanguages)" />
+      <_WinUiLanguage Update="@(_WinUiLanguage)">
+        <MuiLanguage>%(Identity)</MuiLanguage>
+      </_WinUiLanguage>
+      <_WinUiMui Remove="@(_WinUiLanguage)" MatchOnMetadata="MuiLanguage" MatchOnMetadataOptions="CaseInsensitive" />
+      <ResolvedFileToPublish Remove="@(_WinUiMui)" />
     </ItemGroup>
   </Target>
 

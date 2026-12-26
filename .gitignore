@@ -32,3 +32,4 @@ BundleArtifacts/
 
 ## インストーラー定義はソースとして管理する
 !/installer/*.iss
+!/installer/obsolete-files.txt
